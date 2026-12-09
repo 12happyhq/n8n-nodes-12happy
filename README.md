@@ -1,0 +1,93 @@
+# n8n-nodes-12happy
+
+n8n community nodes for [12happy](https://www.12hpy.com/), uptime monitoring for websites, APIs, servers and SSL certificates.
+
+- **12happy**: create, list, pause and resume monitors, and open maintenance windows around a deploy.
+- **12happy Trigger**: start a workflow when a monitor goes down, comes back up, or raises another alert.
+
+[Installation](#installation) · [Credentials](#credentials) · [Operations](#operations) · [Trigger](#trigger) · [Compatibility](#compatibility) · [Resources](#resources)
+
+## Installation
+
+Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes/installation/) in the n8n community nodes documentation and install `n8n-nodes-12happy`.
+
+## Credentials
+
+1. Sign in to the 12happy console at [app.12hpy.com](https://app.12hpy.com) (a free account works).
+2. Open **API keys** and create a key.
+   - To read monitors, the key needs `monitors:read`.
+   - To create, pause and resume monitors and open maintenance windows, it needs `monitors:write`.
+   - For the trigger, it needs `channels:write`.
+3. In n8n, create a **12happy API** credential and paste the key.
+
+**Organization ID** is optional. Leave it empty to work in your own account. On the Agency plan, enter a client organization's ID to manage that client's monitors.
+
+## Operations
+
+**Monitor**
+
+| Operation | What it does |
+|---|---|
+| Create | Start watching a URL, hostname or `host:port`. Optional: name, check type (HTTP, keyword, ping, TCP port, DNS, SSL certificate), interval, keyword, expected status codes. The first check runs right away. |
+| Get | One monitor and its current status. |
+| Get Many | All monitors, or up to a limit, optionally only those that are down, degraded, paused, unknown or up. |
+| Pause | Stop checks and alerts. The history is kept. |
+| Resume | Start checking a paused monitor again. |
+| Delete | Delete a monitor and its history. |
+
+**Maintenance Window**
+
+| Operation | What it does |
+|---|---|
+| Create | Silence alerts (or stop checks) for a number of minutes, starting now or at a set time. It covers every monitor, or the monitor IDs you list. Use it at the start of a deploy workflow. |
+
+**Simplify** (on by default) returns each monitor's ID, name, check type, target, status, interval and last check time. Turn it off to get the full record.
+
+Your plan decides the check types and the shortest interval: Free checks every 5 minutes, Pro every 30 seconds, Agency every 15 seconds. The API's own message is shown when a request goes over the plan.
+
+## Trigger
+
+**12happy Trigger** starts the workflow when 12happy sends an alert.
+
+- **Events:** pick which alerts start the workflow. By default it listens for *Incident Opened (Down)* and *Incident Closed (Back Up)*; leave the list empty for every alert. The options also cover degraded, flapping, acknowledged, SSL certificate and domain expiry, DNS changes, visual changes and maintenance.
+- **Monitors:** pick the monitors that alert the workflow. Leave it empty for every monitor in the account when the workflow is activated. A monitor added later is not included until the workflow is deactivated and activated again, or until you route it to the channel in 12happy.
+
+How it works:
+
+- **Activation** creates a webhook alert channel in 12happy, named `n8n: <workflow name>`. It points at the workflow's webhook URL and has a random signing secret.
+- **Deactivation** deletes that channel.
+- **Every delivery is verified.** The HMAC-SHA256 signature in `X-Signature` must match, and the `X-Timestamp` must be less than five minutes old. Anything else gets a 401 and starts nothing.
+- **Listen for test event** creates a channel that no monitor alerts, and asks 12happy to send its sample alert. The sample has `"test": true`, so it passes any event filter.
+
+Requirements:
+
+- Webhook alert channels are on the 12happy **Pro and Agency** plans.
+- 12happy must be able to reach the n8n webhook URL from the internet. n8n Cloud works as it is; a self-hosted instance needs a public URL, and 12happy refuses private and local addresses.
+
+Each item has the fields 12happy sends:
+
+```json
+{
+  "event": "incident.opened",
+  "event_id": 1234,
+  "monitor_id": "9b1d7c2e-…",
+  "monitor": "shop.example.com",
+  "title": "shop.example.com — DOWN",
+  "summary": "Confirmed from ams and nyc (2 of 2 locations, 2 required). …",
+  "data": { "status": "down", "severity": "down", "cause": "timeout", "confirming_regions": ["ams", "nyc"] }
+}
+```
+
+## Compatibility
+
+Built with `@n8n/node-cli` 1.5 and checked in n8n 3.5. No runtime dependencies.
+
+## Resources
+
+- [12happy API reference](https://be.12hpy.com/docs/api)
+- [n8n community nodes documentation](https://docs.n8n.io/integrations/#community-nodes)
+- Support: support@12hpy.com
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,62 @@
+{
+  "name": "n8n-nodes-12happy",
+  "version": "0.1.0",
+  "description": "n8n nodes for 12happy uptime monitoring: list, create, pause and resume monitors, open maintenance windows, and start workflows when a monitor goes down or recovers.",
+  "license": "MIT",
+  "homepage": "https://www.12hpy.com/",
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "12happy",
+    "uptime",
+    "uptime-monitoring",
+    "website-monitoring",
+    "status-page",
+    "incident"
+  ],
+  "author": {
+    "name": "12happy",
+    "email": "support@12hpy.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/12happyhq/n8n-nodes-12happy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/12happyhq/n8n-nodes-12happy/issues"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "build:watch": "tsc --watch",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "test": "npm run build && node --test test/*.test.js",
+    "release": "n8n-node release",
+    "prepublishOnly": "n8n-node prerelease"
+  },
+  "files": [
+    "dist"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/TwelveHappyApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/TwelveHappy/TwelveHappy.node.js",
+      "dist/nodes/TwelveHappyTrigger/TwelveHappyTrigger.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "^1.5.4",
+    "eslint": "9.32.0",
+    "prettier": "3.6.2",
+    "release-it": "^21.1.0",
+    "typescript": "5.9.2"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
+}

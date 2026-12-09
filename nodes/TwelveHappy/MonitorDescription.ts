@@ -1,0 +1,177 @@
+import type { INodeProperties } from 'n8n-workflow';
+
+const show = (operation: string[]) => ({ show: { resource: ['monitor'], operation } });
+
+export const monitorOperations: INodeProperties[] = [
+	{
+		displayName: 'Operation',
+		name: 'operation',
+		type: 'options',
+		noDataExpression: true,
+		displayOptions: { show: { resource: ['monitor'] } },
+		options: [
+			{
+				name: 'Create',
+				value: 'create',
+				description: 'Start watching a website, API, server or port; the first check runs right away',
+				action: 'Create a monitor',
+			},
+			{ name: 'Delete', value: 'delete', description: 'Delete a monitor and its history', action: 'Delete a monitor' },
+			{ name: 'Get', value: 'get', description: 'Get a monitor and its current status', action: 'Get a monitor' },
+			{ name: 'Get Many', value: 'getAll', description: 'List monitors and their status', action: 'Get many monitors' },
+			{
+				name: 'Pause',
+				value: 'pause',
+				description: 'Stop checks and alerts; the history is kept',
+				action: 'Pause a monitor',
+			},
+			{ name: 'Resume', value: 'resume', description: 'Start checking a paused monitor again', action: 'Resume a monitor' },
+		],
+		default: 'getAll',
+	},
+];
+
+export const monitorFields: INodeProperties[] = [
+	{
+		displayName: 'Monitor',
+		name: 'monitorId',
+		type: 'resourceLocator',
+		default: { mode: 'list', value: '' },
+		required: true,
+		displayOptions: show(['get', 'pause', 'resume', 'delete']),
+		modes: [
+			{
+				displayName: 'From List',
+				name: 'list',
+				type: 'list',
+				typeOptions: { searchListMethod: 'searchMonitors', searchable: true },
+			},
+			{
+				displayName: 'By ID',
+				name: 'id',
+				type: 'string',
+				placeholder: 'e.g. 9b1d7c2e-4f6a-4c1e-9a3b-2d8f0e6c5a71',
+			},
+		],
+	},
+	{
+		displayName: 'Target',
+		name: 'target',
+		type: 'string',
+		required: true,
+		default: '',
+		placeholder: 'https://example.com',
+		description: 'What to watch: a URL, a hostname, or host:port for a TCP check',
+		displayOptions: show(['create']),
+	},
+	{
+		displayName: 'Additional Fields',
+		name: 'additionalFields',
+		type: 'collection',
+		placeholder: 'Add Field',
+		default: {},
+		displayOptions: show(['create']),
+		options: [
+			{
+				displayName: 'Check Type',
+				name: 'checkType',
+				type: 'options',
+				default: 'http',
+				description: 'How to check the target. DNS and SSL certificate checks are on the paid plans.',
+				options: [
+					{ name: 'DNS', value: 'dns' },
+					{ name: 'HTTP(S)', value: 'http' },
+					{ name: 'Keyword', value: 'keyword' },
+					{ name: 'Ping', value: 'ping' },
+					{ name: 'SSL Certificate', value: 'ssl_cert' },
+					{ name: 'TCP Port', value: 'tcp' },
+				],
+			},
+			{
+				displayName: 'Expected Status Codes',
+				name: 'expectedStatusCodes',
+				type: 'string',
+				default: '',
+				placeholder: '200, 204',
+				description: 'Comma-separated HTTP status codes that count as up. Defaults to 200.',
+			},
+			{
+				displayName: 'Interval (Seconds)',
+				name: 'intervalSeconds',
+				type: 'number',
+				typeOptions: { minValue: 15, maxValue: 86400 },
+				default: 300,
+				description: 'How often to check. Your plan sets the shortest: Free 300, Pro 30, Agency 15.',
+			},
+			{
+				displayName: 'Keyword',
+				name: 'keyword',
+				type: 'string',
+				default: '',
+				description: 'Text the page must contain. Setting it makes this a keyword check.',
+			},
+			{
+				displayName: 'Keyword Must Be Absent',
+				name: 'keywordAbsent',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to count the check as down when the keyword IS on the page',
+			},
+			{
+				displayName: 'Name',
+				name: 'name',
+				type: 'string',
+				default: '',
+				description: 'A display name. Defaults to the target.',
+			},
+		],
+	},
+	{
+		displayName: 'Return All',
+		name: 'returnAll',
+		type: 'boolean',
+		default: false,
+		description: 'Whether to return all results or only up to a given limit',
+		displayOptions: show(['getAll']),
+	},
+	{
+		displayName: 'Limit',
+		name: 'limit',
+		type: 'number',
+		typeOptions: { minValue: 1 },
+		default: 50,
+		description: 'Max number of results to return',
+		displayOptions: { show: { resource: ['monitor'], operation: ['getAll'], returnAll: [false] } },
+	},
+	{
+		displayName: 'Filters',
+		name: 'filters',
+		type: 'collection',
+		placeholder: 'Add Filter',
+		default: {},
+		displayOptions: show(['getAll']),
+		options: [
+			{
+				displayName: 'Status',
+				name: 'status',
+				type: 'options',
+				default: 'down',
+				options: [
+					{ name: 'Degraded', value: 'degraded' },
+					{ name: 'Down', value: 'down' },
+					{ name: 'Paused', value: 'paused' },
+					{ name: 'Unknown', value: 'unknown' },
+					{ name: 'Up', value: 'up' },
+				],
+			},
+		],
+	},
+	{
+		displayName: 'Simplify',
+		name: 'simplify',
+		type: 'boolean',
+		default: true,
+		description: 'Whether to return a simplified version of the response instead of the raw data',
+		displayOptions: show(['get', 'getAll', 'pause', 'resume']),
+	},
+];
