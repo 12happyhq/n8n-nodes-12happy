@@ -1,4 +1,4 @@
-# n8n-nodes-12happy
+# @12happy/n8n-nodes-12happy
 
 n8n community nodes for [12happy](https://www.12hpy.com/), uptime monitoring for websites, APIs, servers and SSL certificates.
 
@@ -9,7 +9,7 @@ n8n community nodes for [12happy](https://www.12hpy.com/), uptime monitoring for
 
 ## Installation
 
-Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes/installation/) in the n8n community nodes documentation and install `n8n-nodes-12happy`.
+Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes/installation/) in the n8n community nodes documentation and install `@12happy/n8n-nodes-12happy`.
 
 ## Credentials
 

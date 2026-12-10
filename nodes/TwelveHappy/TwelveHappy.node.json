@@ -1,5 +1,5 @@
 {
-	"node": "n8n-nodes-12happy.twelveHappy",
+	"node": "@12happy/n8n-nodes-12happy.twelveHappy",
 	"nodeVersion": "1.0",
 	"codexVersion": "1.0",
 	"categories": ["Development", "Utility"],
