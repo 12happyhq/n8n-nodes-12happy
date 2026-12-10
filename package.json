@@ -1,6 +1,6 @@
 {
   "name": "@12happy/n8n-nodes-12happy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "n8n nodes for 12happy uptime monitoring: list, create, pause and resume monitors, open maintenance windows, and start workflows when a monitor goes down or recovers.",
   "license": "MIT",
   "homepage": "https://www.12hpy.com/",
@@ -38,6 +38,10 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "n8n": {
     "n8nNodesApiVersion": 1,
     "strict": true,
