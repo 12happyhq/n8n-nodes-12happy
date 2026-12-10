@@ -1,5 +1,5 @@
 {
-  "name": "n8n-nodes-12happy",
+  "name": "@12happy/n8n-nodes-12happy",
   "version": "0.1.0",
   "description": "n8n nodes for 12happy uptime monitoring: list, create, pause and resume monitors, open maintenance windows, and start workflows when a monitor goes down or recovers.",
   "license": "MIT",
