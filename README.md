@@ -11,6 +11,8 @@ n8n community nodes for [12happy](https://www.12hpy.com/), uptime monitoring for
 
 Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes/installation/) in the n8n community nodes documentation and install `@12happy/n8n-nodes-12happy`.
 
+On self-hosted n8n, if **Instance settings > Community nodes** shows no **Install** button, set `N8N_UNVERIFIED_PACKAGES_ENABLED=true` and restart n8n. It defaults to `false`, and per the [n8n environment variable docs](https://docs.n8n.io/hosting/configuration/environment-variables/nodes/) it "controls whether to enable the installation and use of unverified community nodes from an NPM registry". n8n Cloud installs only verified community nodes.
+
 ## Credentials
 
 1. Sign in to the 12happy console at [app.12hpy.com](https://app.12hpy.com) (a free account works).
