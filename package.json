@@ -1,18 +1,28 @@
 {
   "name": "@12happy/n8n-nodes-12happy",
-  "version": "0.1.1",
-  "description": "n8n nodes for 12happy uptime monitoring: list, create, pause and resume monitors, open maintenance windows, and start workflows when a monitor goes down or recovers.",
+  "version": "0.1.2",
+  "description": "n8n uptime monitoring node for 12happy: run a workflow when a website goes down or recovers; create, pause and resume monitors (HTTP, keyword, ping, TCP, DNS, SSL); open maintenance windows. For self-hosted n8n.",
   "license": "MIT",
   "homepage": "https://www.12hpy.com/",
   "keywords": [
     "n8n-community-node-package",
     "n8n",
+    "n8n-node",
+    "n8n-nodes",
+    "n8n-community-node",
     "12happy",
     "uptime",
     "uptime-monitoring",
     "website-monitoring",
-    "status-page",
-    "incident"
+    "website-down",
+    "downtime",
+    "monitoring",
+    "alerts",
+    "incident",
+    "maintenance-window",
+    "ssl",
+    "ping",
+    "status"
   ],
   "author": {
     "name": "12happy",
