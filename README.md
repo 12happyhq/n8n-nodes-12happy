@@ -1,5 +1,7 @@
 # @12happy/n8n-nodes-12happy
 
+<a href="https://www.producthunt.com/posts/12happy?utm_source=badge-featured&utm_medium=badge&ref=github-readme" target="_blank"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1359880&theme=light" alt="12happy - Featured on Product Hunt" width="250" height="54" /></a>
+
 n8n community nodes for [12happy](https://www.12hpy.com/), uptime monitoring for websites, APIs, servers and SSL certificates.
 
 - **12happy**: create, list, pause and resume monitors, and open maintenance windows around a deploy.
