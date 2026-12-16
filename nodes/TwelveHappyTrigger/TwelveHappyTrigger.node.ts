@@ -39,6 +39,18 @@ export function wanted(event: unknown, chosen: string[]): boolean {
 	return chosen.length === 0 || (typeof event === 'string' && chosen.includes(event));
 }
 
+/**
+ * The monitors to route: Additional Options first, then the top-level value a
+ * workflow saved before 0.1.3. Empty means every monitor.
+ */
+export function chosenMonitors(fromOptions: unknown, saved: unknown): string[] {
+	// An expression may give an array or a comma-separated string.
+	const list = (v: unknown): string[] =>
+		(Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map((s) => String(s).trim()).filter((s) => s !== '');
+	const chosen = list(fromOptions);
+	return chosen.length ? chosen : list(saved);
+}
+
 interface ChannelData {
 	channelId?: string;
 	secret?: string;
@@ -89,13 +101,31 @@ export class TwelveHappyTrigger implements INodeType {
 				description: 'Which alerts start the workflow. Leave empty for every alert.',
 			},
 			{
-				displayName: 'Monitor Names or IDs',
+				displayName: 'Additional Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				options: [
+					{
+						displayName: 'Monitor Names or IDs',
+						name: 'monitorIds',
+						type: 'multiOptions',
+						typeOptions: { loadOptionsMethod: 'getMonitors' },
+						default: [],
+						description:
+							'Which monitors alert this workflow. Leave empty for every monitor in the account when the workflow is activated. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+					},
+				],
+			},
+			// Where 0.1.0–0.1.2 kept the monitors. Hidden, but still declared, so
+			// n8n keeps the value saved in existing workflows and they route the
+			// same monitors as before (n8n drops parameters a node no longer declares).
+			{
+				displayName: 'Monitor IDs (Before 0.1.3)',
 				name: 'monitorIds',
-				type: 'multiOptions',
-				typeOptions: { loadOptionsMethod: 'getMonitors' },
+				type: 'hidden',
 				default: [],
-				description:
-					'Which monitors alert this workflow. Leave empty for every monitor in the account when the workflow is activated. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 			},
 		],
 	};
@@ -133,7 +163,10 @@ export class TwelveHappyTrigger implements INodeType {
 				const url = this.getNodeWebhookUrl('default') as string;
 				const secret = randomBytes(32).toString('hex');
 				const manual = this.getMode() === 'manual';
-				const monitorIds = this.getNodeParameter('monitorIds', []) as string[];
+				const monitorIds = chosenMonitors(
+					this.getNodeParameter('options.monitorIds', []),
+					this.getNodeParameter('monitorIds', []),
+				);
 
 				const body: IDataObject = {
 					channel_type: 'webhook',

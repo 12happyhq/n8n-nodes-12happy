@@ -54,7 +54,7 @@ Your plan decides the check types and the shortest interval: Free checks every 5
 **12happy Trigger** starts the workflow when 12happy sends an alert.
 
 - **Events:** pick which alerts start the workflow. By default it listens for *Incident Opened (Down)* and *Incident Closed (Back Up)*; leave the list empty for every alert. The options also cover degraded, flapping, acknowledged, SSL certificate and domain expiry, DNS changes, visual changes and maintenance.
-- **Monitors:** pick the monitors that alert the workflow. Leave it empty for every monitor in the account when the workflow is activated. A monitor added later is not included until the workflow is deactivated and activated again, or until you route it to the channel in 12happy.
+- **Monitors** (under Additional Options): pick the monitors that alert the workflow. Leave it empty for every monitor in the account when the workflow is activated. A monitor added later is not included until the workflow is deactivated and activated again, or until you route it to the channel in 12happy.
 
 How it works:
 
