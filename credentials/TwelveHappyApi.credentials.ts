@@ -5,6 +5,7 @@ import type {
 	ICredentialType,
 	INodeProperties,
 } from 'n8n-workflow';
+import { USER_AGENT } from '../nodes/TwelveHappy/version';
 
 export class TwelveHappyApi implements ICredentialType {
 	name = 'twelveHappyApi';
@@ -24,7 +25,7 @@ export class TwelveHappyApi implements ICredentialType {
 			required: true,
 			default: '',
 			description:
-				'A key from the API keys page of the 12happy console (app.12hpy.com). Give it monitors:write to create, pause and resume monitors, and channels:write for the trigger.',
+				'A key from the API keys page of the 12happy console (app.12hpy.com). Give it monitors:write to create, pause and resume monitors, channels:write for the webhook trigger, and incidents:read for the Incident Trigger.',
 		},
 		{
 			displayName: 'Organization ID',
@@ -50,6 +51,7 @@ export class TwelveHappyApi implements ICredentialType {
 			baseURL: 'https://be.12hpy.com/v1',
 			url: '=/organizations/{{$credentials.organization || "me"}}/monitors',
 			qs: { per_page: 1 },
+			headers: { 'User-Agent': USER_AGENT },
 		},
 	};
 }

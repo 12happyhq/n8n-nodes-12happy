@@ -5,14 +5,16 @@ import type {
 	IHttpRequestMethods,
 	IHttpRequestOptions,
 	ILoadOptionsFunctions,
+	IPollFunctions,
 	IWebhookFunctions,
 	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError } from 'n8n-workflow';
+import { USER_AGENT } from './version';
 
 export const BASE_URL = 'https://be.12hpy.com/v1';
 
-type Context = IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions | IWebhookFunctions;
+type Context = IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions | IPollFunctions | IWebhookFunctions;
 
 /** The organization the credential acts on: its own ("me") unless an ID is set. */
 export async function organizationPath(this: Context): Promise<string> {
@@ -32,7 +34,8 @@ export async function apiRequest(
 	const options: IHttpRequestOptions = {
 		method,
 		url: path.startsWith('https://') ? path : `${BASE_URL}${path}`,
-		headers: { Accept: 'application/json' },
+		// The User-Agent names this node and its version, so 12happy can count n8n's use of the API.
+		headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
 		json: true,
 	};
 	if (body !== undefined) options.body = body;
@@ -57,10 +60,11 @@ export async function apiRequestAll(
 	this: Context,
 	path: string,
 	limit = 0,
+	filters: IDataObject = {},
 ): Promise<IDataObject[]> {
 	const rows: IDataObject[] = [];
 	let next: string | undefined = path;
-	let qs: IDataObject | undefined = { per_page: 100 };
+	let qs: IDataObject | undefined = { per_page: 100, ...filters };
 	while (next) {
 		const page: IDataObject = await apiRequest.call(this, 'GET', next, undefined, qs);
 		rows.push(...((page.data as IDataObject[]) ?? []));

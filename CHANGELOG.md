@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- **12happy Incident Trigger**, new: a polling trigger that starts a workflow when an incident opens or is resolved. It works on every plan (the API key needs `incidents:read`), needs no public URL, returns each incident once and oldest first, skips incidents inside a maintenance window, and survives rate limits. The webhook **12happy Trigger** stays as it is, for instant alerts on Pro and Agency.
+- Every request to the 12happy API, the credential test included, now sends `User-Agent: 12happy-n8n/<version>`.
+
 ## 0.1.3
 
 - **12happy Trigger**: the monitor picker moved into **Additional Options**, as n8n's community-node lint asks for optional fields. Workflows saved with 0.1.0–0.1.2 keep the monitors they chose: the old setting is still read when Additional Options names none.

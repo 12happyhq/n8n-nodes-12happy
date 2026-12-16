@@ -5,9 +5,10 @@
 n8n community nodes for [12happy](https://www.12hpy.com/), uptime monitoring for websites, APIs, servers and SSL certificates.
 
 - **12happy**: create, list, pause and resume monitors, and open maintenance windows around a deploy.
-- **12happy Trigger**: start a workflow when a monitor goes down, comes back up, or raises another alert.
+- **12happy Trigger**: start a workflow the moment a monitor goes down, comes back up, or raises another alert (a webhook, on the Pro and Agency plans).
+- **12happy Incident Trigger**: start a workflow when an incident opens or is resolved, by checking at an interval you choose. It works on every plan, including Free, and needs no public URL.
 
-[Installation](#installation) · [Credentials](#credentials) · [Operations](#operations) · [Trigger](#trigger) · [Compatibility](#compatibility) · [Resources](#resources)
+[Installation](#installation) · [Credentials](#credentials) · [Operations](#operations) · [Trigger](#trigger) · [Incident Trigger](#incident-trigger) · [Compatibility](#compatibility) · [Resources](#resources)
 
 ## Installation
 
@@ -21,7 +22,8 @@ On self-hosted n8n, if **Instance settings > Community nodes** shows no **Instal
 2. Open **API keys** and create a key.
    - To read monitors, the key needs `monitors:read`.
    - To create, pause and resume monitors and open maintenance windows, it needs `monitors:write`.
-   - For the trigger, it needs `channels:write`.
+   - For the **12happy Trigger** (webhook), it needs `channels:write`.
+   - For the **12happy Incident Trigger** (polling), it needs `incidents:read`.
 3. In n8n, create a **12happy API** credential and paste the key.
 
 **Organization ID** is optional. Leave it empty to work in your own account. On the Agency plan, enter a client organization's ID to manage that client's monitors.
@@ -82,9 +84,36 @@ Each item has the fields 12happy sends:
 }
 ```
 
+## Incident Trigger
+
+**12happy Incident Trigger** checks 12happy at the interval set under **Poll Times** and starts the workflow for each new incident. Use it when you are on the Free plan, or when n8n cannot be reached from the internet. For instant alerts on the Pro and Agency plans, use the [12happy Trigger](#trigger) instead; the two can run side by side.
+
+- **Trigger On:** *New Incident (Opened)*, when a monitor goes down, or *Incident Resolved (Back Up)*, when it recovers.
+- **Start From** (under Additional Options): *Now* (the default) returns only incidents after the workflow is activated. *24 Hours Ago* also returns the incidents of the last 24 hours on the first check.
+- Each incident comes once, oldest first. An incident inside a maintenance window is never returned. If 12happy is busy (HTTP 429) the check is skipped and the next one catches up; nothing is lost.
+- **Test step** returns the newest incident of the chosen kind, so the next nodes have something to work with.
+- The key needs the `incidents:read` scope.
+
+Each item is the incident as the API returns it, for example:
+
+```json
+{
+  "id": "5f0c…",
+  "monitor_id": "9b1d7c2e-…",
+  "monitor": { "name": "Shop", "target": "https://shop.example.com", "check_type": "http" },
+  "severity": "down",
+  "status": "open",
+  "cause": "timeout",
+  "opened_at": "2026-12-16T12:00:00+00:00",
+  "closed_at": null,
+  "duration_seconds": 240,
+  "suppressed": false
+}
+```
+
 ## Compatibility
 
-Built with `@n8n/node-cli` 1.5 and checked in n8n 3.5. No runtime dependencies.
+Built with `@n8n/node-cli` 1.6 against `n8n-workflow` 3.6. No runtime dependencies. Every request to the 12happy API sends `User-Agent: 12happy-n8n/<version>`, so 12happy can see how much n8n is used; the API key is sent only to `be.12hpy.com`.
 
 ## Resources
 
