@@ -25,7 +25,7 @@ export class TwelveHappyApi implements ICredentialType {
 			required: true,
 			default: '',
 			description:
-				'A key from the API keys page of the 12happy console (app.12hpy.com). Give it monitors:write to create, pause and resume monitors, channels:write for the webhook trigger, and incidents:read for the Incident Trigger.',
+				'A key from the API keys page of the 12happy console (app.12hpy.com). Give it monitors:write to create, pause and resume monitors, channels:write for the webhook trigger, and events:read (plus monitors:read for names) for the Incident Trigger.',
 		},
 		{
 			displayName: 'Organization ID',

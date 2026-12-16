@@ -23,7 +23,7 @@ On self-hosted n8n, if **Instance settings > Community nodes** shows no **Instal
    - To read monitors, the key needs `monitors:read`.
    - To create, pause and resume monitors and open maintenance windows, it needs `monitors:write`.
    - For the **12happy Trigger** (webhook), it needs `channels:write`.
-   - For the **12happy Incident Trigger** (polling), it needs `incidents:read`.
+   - For the **12happy Incident Trigger** (polling), it needs `events:read` (and `monitors:read` for the monitor's name and address).
 3. In n8n, create a **12happy API** credential and paste the key.
 
 **Organization ID** is optional. Leave it empty to work in your own account. On the Agency plan, enter a client organization's ID to manage that client's monitors.
@@ -86,30 +86,39 @@ Each item has the fields 12happy sends:
 
 ## Incident Trigger
 
-**12happy Incident Trigger** checks 12happy at the interval set under **Poll Times** and starts the workflow for each new incident. Use it when you are on the Free plan, or when n8n cannot be reached from the internet. For instant alerts on the Pro and Agency plans, use the [12happy Trigger](#trigger) instead; the two can run side by side.
+**12happy Incident Trigger** checks 12happy at the interval set under **Poll Times** and starts the workflow for each new event. Use it when you are on the Free plan, or when n8n cannot be reached from the internet. For instant alerts on the Pro and Agency plans, use the [12happy Trigger](#trigger) instead; the two can run side by side.
 
-- **Trigger On:** *New Incident (Opened)*, when a monitor goes down or gets slow (the `severity` field says which: `down` or `degraded`), or *Incident Resolved (Back Up)*, when it recovers. Resolved also returns outages that opened and closed between two checks.
-- **Start From** (under Additional Options): *Now* (the default) returns only incidents after the workflow is activated. *24 Hours Ago* also returns the incidents of the last 24 hours on the first check.
-- Each incident comes once, oldest first. An incident inside a maintenance window is never returned. If 12happy is busy (HTTP 429) the check is skipped and the next one catches up; nothing is lost.
-- **Test step** returns the newest incident of the chosen kind, so the next nodes have something to work with.
-- The key needs the `incidents:read` scope.
+It reads the account's event feed (`GET /v1/events`), the same list 12happy's webhooks are made from, so nothing is lost when n8n is off, busy or slow: it carries on from where it stopped, in order.
 
-Each item is the incident as the API returns it, for example:
+- **Trigger On:** *New Incident (Opened)*, when a monitor goes down (the `incident.opened` event), or *Incident Resolved (Back Up)*, when it recovers (`incident.closed`, from down or from slow). A slow monitor opening as *degraded* is a different event (`monitor.degraded`) and is not returned. An incident inside a maintenance window raises no event, so it is never returned.
+- **Start From** (under Additional Options): *Now* (the default) returns only events after the workflow is activated. *24 Hours Ago* also returns the events of the last 24 hours on the first check.
+- Each event comes once, oldest first. If 12happy is busy (HTTP 429) the check is skipped and the next one catches up; nothing is lost.
+- **Test step** returns the newest event of the chosen kind, so the next nodes have something to work with.
+- The key needs the `events:read` scope. Add `monitors:read` to also get each monitor's name and address; without it the items have no `monitor_name` and `monitor_target`.
+- It reads the account the API key belongs to. Leave **Organization ID** empty: an agency that wants a client's events uses a key made in the client's account.
+
+Each item is one event:
 
 ```json
 {
-  "id": "5f0c…",
+  "event": "incident.opened",
+  "event_id": 4821,
+  "cursor": "evt_0000000000000004821",
+  "occurred_at": "2026-12-16T12:00:00+00:00",
+  "incident_id": "5f0c…",
   "monitor_id": "9b1d7c2e-…",
-  "monitor": { "name": "Shop", "target": "https://shop.example.com", "check_type": "http" },
+  "monitor_name": "Shop",
+  "monitor_target": "https://shop.example.com",
   "severity": "down",
-  "status": "open",
+  "status": "down",
   "cause": "timeout",
-  "opened_at": "2026-12-16T12:00:00+00:00",
-  "closed_at": null,
-  "duration_seconds": 240,
-  "suppressed": false
+  "cause_detail": "No answer from 2 of 2 locations",
+  "confirming_regions": ["ams", "nyc"],
+  "is_flapping": false
 }
 ```
+
+`occurred_at` is when the trouble began, which can be earlier than the time 12happy recorded the event; the feed is ordered by when it was recorded, so no event is missed.
 
 ## Compatibility
 

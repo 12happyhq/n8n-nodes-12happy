@@ -8,18 +8,29 @@ import type {
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import { apiRequest, apiRequestAll, organizationPath } from '../TwelveHappy/GenericFunctions';
-import type { OpenedState, PollData } from './incidents';
-import { newlyOpened, noLongerOpen, resolvedOnly } from './incidents';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Rows read per poll, and incidents looked up per poll when many resolve at once. */
-const MAX_ROWS = 500;
-const MAX_LOOKUPS = 25;
 
-const ids = (rows: IDataObject[]): string[] => rows.map((r) => String(r.id));
+/** Events per request (the API's most), and requests per poll: 100 pages is 100,000 events. */
+const PAGE = 1000;
+const MAX_PAGES = 100;
 
-/** A time to the second, a little before now: an incident opened in this second still counts as newer. */
-const startOfNow = (): string => new Date(Math.floor(Date.now() / 1000) * 1000 - 1000).toISOString();
+/** What a poll remembers: where in the event feed it got to. Nothing else. */
+interface PollData {
+	/** The feed's own cursor (incident_events.id, which only grows and is never backdated). */
+	cursor?: string;
+	/** The first poll has not reached the end of the feed yet (the page cap): keep walking, return nothing old. */
+	starting?: boolean;
+}
+
+/** The event type each option reads. A slow (degraded) incident is a different event, monitor.degraded. */
+const EVENT_TYPE: Record<string, string> = { opened: 'incident.opened', resolved: 'incident.closed' };
+
+/** The events as the feed answers them. */
+interface FeedPage {
+	data?: IDataObject[];
+	meta?: { next_cursor?: string; has_more?: boolean };
+}
 
 export class TwelveHappyIncidentTrigger implements INodeType {
 	description: INodeTypeDescription = {
@@ -46,7 +57,7 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 		properties: [
 			{
 				displayName:
-					'This trigger checks 12happy at the interval set under Poll Times, so it works on every plan and behind a firewall. The API key needs the incidents:read scope. For instant alerts on the Pro and Agency plans, use the 12happy Trigger instead.',
+					'This trigger checks 12happy at the interval set under Poll Times, so it works on every plan and behind a firewall. It reads the account of the API key, which needs the events:read scope (add monitors:read to also get each monitor\'s name and address). For instant alerts on the Pro and Agency plans, use the 12happy Trigger instead.',
 				name: 'notice',
 				type: 'notice',
 				default: '',
@@ -59,9 +70,13 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 					{
 						name: 'New Incident (Opened)',
 						value: 'opened',
-						description: 'A monitor goes down or gets slow; the severity field says which',
+						description: 'A monitor went down (a slow, degraded monitor is not an incident here)',
 					},
-					{ name: 'Incident Resolved (Back Up)', value: 'resolved', description: 'A monitor recovered' },
+					{
+						name: 'Incident Resolved (Back Up)',
+						value: 'resolved',
+						description: 'A monitor recovered, from down or from slow',
+					},
 				],
 				default: 'opened',
 			},
@@ -80,12 +95,12 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 							{
 								name: 'Now',
 								value: 'now',
-								description: 'Only incidents after the workflow is activated',
+								description: 'Only events after the workflow is activated',
 							},
 							{
 								name: '24 Hours Ago',
 								value: '24h',
-								description: 'Also the incidents of the last 24 hours, on the first check',
+								description: 'Also the events of the last 24 hours, on the first check',
 							},
 						],
 						default: 'now',
@@ -100,29 +115,32 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 		const event = this.getNodeParameter('event', 'opened') as string;
 		const startFrom = this.getNodeParameter('options.startFrom', 'now') as string;
 		const data = this.getWorkflowStaticData('node') as PollData;
+		const type = EVENT_TYPE[event] ?? EVENT_TYPE.opened;
 
 		try {
-			const org = await organizationPath.call(this);
-			let rows: IDataObject[];
-
-			if (this.getMode() === 'manual') {
-				// Testing the node: the newest matching incident, so the next nodes have something to work with.
-				const sample = await apiRequest.call(
-					this,
-					'GET',
-					`${org}/incidents`,
-					undefined,
-					event === 'resolved' ? { per_page: 5, status: 'closed' } : { per_page: 5 },
+			// The feed has no organization in its path: it is the key's own. An Organization ID in the credential
+			// (an agency acting for a client) would be ignored by the API and the wrong account's events returned,
+			// so it is refused here rather than read.
+			const credentials = await this.getCredentials('twelveHappyApi');
+			if (String(credentials.organization ?? '').trim() !== '') {
+				throw new NodeOperationError(
+					this.getNode(),
+					'The Incident Trigger reads the account of the API key, not a client organization. Leave Organization ID empty and use a key made in that account.',
 				);
-				rows = resolvedOnlyIf(event, (sample.data as IDataObject[]) ?? []).slice(0, 1);
-			} else {
-				rows = event === 'resolved' ? await pollResolved.call(this, org, data, startFrom) : await pollOpened.call(this, org, data, startFrom);
 			}
 
-			return rows.length ? [this.helpers.returnJsonArray(rows)] : null;
+			const rows =
+				this.getMode() === 'manual'
+					? await sample.call(this, type)
+					: await walk.call(this, type, data, startFrom);
+
+			if (!rows.length) return null;
+
+			return [this.helpers.returnJsonArray(await flatten.call(this, rows))];
 		} catch (error) {
+			if (error instanceof NodeOperationError) throw new NodeOperationError(this.getNode(), error.message);
 			const code = (error as NodeApiError).httpCode;
-			// Too many requests: nothing is lost, the state is only saved after a whole poll, so the next one retries.
+			// Too many requests: nothing is lost, the cursor is only saved after a whole poll, so the next one retries.
 			if (code === '429') return null;
 			if (code === '401' || code === '403') {
 				// Our own words, and none of the original error (which can carry request headers).
@@ -130,7 +148,7 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 					this.getNode(),
 					code === '401'
 						? 'The 12happy API refused the API key (401). Check the 12happy API credential.'
-						: 'The 12happy API key may not read incidents (403). Give the key the incidents:read scope.',
+						: 'The 12happy API key may not read events (403). Give the key the events:read scope.',
 				);
 			}
 			throw new NodeApiError(this.getNode(), error as JsonObject);
@@ -138,92 +156,95 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 	}
 }
 
-/** Manual-run sample: for "resolved", only closed, unsuppressed ones; for "opened", whatever is newest and unsuppressed. */
-function resolvedOnlyIf(event: string, rows: IDataObject[]): IDataObject[] {
-	return event === 'resolved' ? resolvedOnly(rows) : rows.filter((r) => r.suppressed !== true);
+/** One page of the feed after `since`, only events of `type`. */
+async function page(this: IPollFunctions, type: string, since?: string): Promise<FeedPage> {
+	const qs: IDataObject = { event_type: type, limit: PAGE };
+	if (since) qs.since = since;
+
+	return (await apiRequest.call(this, 'GET', '/events', undefined, qs)) as FeedPage;
 }
 
-async function pollOpened(this: IPollFunctions, org: string, data: PollData, startFrom: string): Promise<IDataObject[]> {
-	if (!data.opened) {
-		if (startFrom === '24h') {
-			const from = new Date(Date.now() - DAY_MS).toISOString();
-			const rows = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { from });
-			const { fresh, next } = newlyOpened(rows, { at: from, ids: [] });
-			data.opened = next;
-			return fresh;
-		}
-		// Starting now: remember where things stand, return nothing.
-		data.opened = await baseline.call(this, org);
-		return [];
+/**
+ * The events since the saved cursor, oldest first. The cursor is saved only when the whole walk worked, so a failed or
+ * rate-limited poll loses nothing. Past the page cap the cursor is saved where the walk stopped and the next poll goes on.
+ */
+async function walk(this: IPollFunctions, type: string, data: PollData, startFrom: string): Promise<IDataObject[]> {
+	const rows: IDataObject[] = [];
+	let cursor = data.cursor;
+	let more = true;
+
+	for (let pages = 0; more && pages < MAX_PAGES; pages++) {
+		const res = await page.call(this, type, cursor);
+		rows.push(...(res.data ?? []));
+		cursor = res.meta?.next_cursor ?? cursor;
+		more = res.meta?.has_more === true && (res.data ?? []).length > 0;
 	}
 
-	const rows = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { from: data.opened.at });
-	const { fresh, next } = newlyOpened(rows, data.opened);
-	data.opened = next;
-	return fresh;
+	const starting = data.cursor === undefined || data.starting === true;
+	data.cursor = cursor;
+	data.starting = starting && more;
+
+	if (!starting) return rows;
+	// The first poll (or the walk to the feed's end that it began): nothing old, unless a day was asked for.
+	if (startFrom !== '24h') return [];
+
+	const since = Date.now() - DAY_MS;
+
+	return rows.filter((r) => Date.parse(String(r.occurred_at ?? '')) >= since);
 }
 
-/** Where things stand now: the newest incident's time and id, or this moment when there is none. */
-async function baseline(this: IPollFunctions, org: string): Promise<OpenedState> {
-	const newest = ((await apiRequest.call(this, 'GET', `${org}/incidents`, undefined, { per_page: 1 })).data as IDataObject[]) ?? [];
+/** The test step: the newest event of the kind, found by walking the (filtered) feed, with no state kept. */
+async function sample(this: IPollFunctions, type: string): Promise<IDataObject[]> {
+	let cursor: string | undefined;
+	let last: IDataObject | undefined;
 
-	return newest.length && newest[0].opened_at
-		? { at: String(newest[0].opened_at), ids: ids(newest) }
-		: { at: startOfNow(), ids: [] };
+	for (let pages = 0; pages < MAX_PAGES; pages++) {
+		const res = await page.call(this, type, cursor);
+		if (res.data?.length) last = res.data[res.data.length - 1];
+		cursor = res.meta?.next_cursor ?? cursor;
+		if (res.meta?.has_more !== true || !res.data?.length) break;
+	}
+
+	return last ? [last] : [];
 }
 
-async function pollResolved(this: IPollFunctions, org: string, data: PollData, startFrom: string): Promise<IDataObject[]> {
-	if (!data.resolved) {
-		// The marker first, then the open list: an incident that opens in between is in the list AND after the
-		// marker, so the next poll sees it either way (its id is in the saved list and in the "opened since").
-		const marker = await baseline.call(this, org);
-		const open = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { status: 'open' });
-		let first: IDataObject[] = [];
-		if (startFrom === '24h') {
-			const since = Date.now() - DAY_MS;
-			const closed = await apiRequestAll.call(this, `${org}/incidents`, 100, {
-				status: 'closed',
-				from: new Date(since - 6 * DAY_MS).toISOString(),
-			});
-			first = resolvedOnly(closed.filter((r) => Date.parse(String(r.closed_at ?? '')) >= since));
-		}
-		data.resolved = { open: ids(open), ...marker };
-		return first;
+/**
+ * One flat item per event. The event's own payload has the monitor's id, the severity, the cause and the regions, but
+ * not the monitor's name or address: those come from one list of the monitors, when the key may read them (monitors:read),
+ * and are left out when it may not.
+ */
+async function flatten(this: IPollFunctions, rows: IDataObject[]): Promise<IDataObject[]> {
+	let monitors = new Map<string, IDataObject>();
+	try {
+		const org = await organizationPath.call(this);
+		const list = await apiRequestAll.call(this, `${org}/monitors`, 1000);
+		monitors = new Map(list.map((m) => [String(m.id), m]));
+	} catch {
+		// No monitors:read, or a busy API: the events are still delivered, without names.
 	}
 
-	const open = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { status: 'open' });
-
-	// An outage that opened AND closed since the last poll was never in the open list: read what opened since the
-	// last marker (the same marker as for opened) and take the closed, unsuppressed ones. What was open at the last
-	// poll has an opened_at before the marker or its id in it, so it is never taken twice.
-	const since = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { from: data.resolved.at });
-	const { fresh, next } = newlyOpened(since, data.resolved);
-	const shortOnes = fresh.filter((r) => r.status === 'closed');
-	// Opened after the open list was read and still open: its recovery has to be found later, so it joins the list.
-	const openedMeanwhile = fresh.filter((r) => r.status === 'open');
-
-	const gone = noLongerOpen(data.resolved.open, open);
-	const looked: IDataObject[] = [];
-	for (const id of gone.slice(0, MAX_LOOKUPS)) {
-		try {
-			const res = await apiRequest.call(this, 'GET', `/incidents/${encodeURIComponent(id)}`);
-			if (res.data) looked.push(res.data as IDataObject);
-		} catch (error) {
-			if ((error as NodeApiError).httpCode !== '404') throw new NodeApiError(this.getNode(), error as JsonObject);
+	return rows.map((row) => {
+		const payload = (row.data ?? {}) as IDataObject;
+		const monitor = monitors.get(String(row.monitor_id));
+		const item: IDataObject = {
+			event: row.event,
+			event_id: row.id,
+			cursor: row.cursor,
+			occurred_at: row.occurred_at,
+			incident_id: row.incident_id,
+			monitor_id: row.monitor_id,
+			severity: payload.severity ?? null,
+			status: payload.status ?? null,
+			cause: payload.cause ?? null,
+			cause_detail: payload.cause_detail ?? null,
+			confirming_regions: payload.confirming_regions ?? [],
+			is_flapping: payload.is_flapping ?? false,
+		};
+		if (monitor) {
+			item.monitor_name = monitor.name ?? null;
+			item.monitor_target = monitor.target ?? null;
 		}
-	}
-	// Each once, whichever way it was found.
-	const returned = resolvedOnly([...new Map([...looked, ...shortOnes].map((r) => [String(r.id), r])).values()]);
-	const sent = new Set(ids(returned));
 
-	// What is still being waited for: the open list, what opened since it was read, and the resolutions not yet
-	// looked up (more at once than MAX_LOOKUPS) — minus what was just returned, so it does not come again as "gone".
-	const waiting = new Set([
-		...ids(open),
-		...ids(openedMeanwhile),
-		...ids(looked.filter((r) => r.status === 'open')),
-		...gone.slice(MAX_LOOKUPS),
-	]);
-	data.resolved = { open: [...waiting].filter((id) => !sent.has(id)), ...next };
-	return returned;
+		return item;
+	});
 }

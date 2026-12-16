@@ -32,6 +32,7 @@ async function stub() {
 			res.setHeader('Content-Type', 'application/json');
 			if (req.method === 'POST' && path.endsWith('/alert-channels')) return res.end(JSON.stringify({ data: { id: 'ch1', destination: 'https://n8n.example.com/webhook/abc/webhook' } }));
 			if (req.method === 'POST' && path.endsWith('/monitors')) return res.end(JSON.stringify({ data: { id: 'm9', check_type: 'http' } }));
+			if (path.endsWith('/events')) return res.end(JSON.stringify({ data: [], meta: { next_cursor: 'evt_0000000000000000000', has_more: false, limit: 1000 } }));
 			if (path.endsWith('/incidents')) return res.end(JSON.stringify({ data: [], links: { next: null } }));
 			if (path.includes('/alert-channels/')) return res.end(JSON.stringify({ data: { id: 'ch1', destination: 'https://n8n.example.com/webhook/abc/webhook' } }));
 			res.end(JSON.stringify({ data: [{ id: 'm1', name: 'Shop', target: 'https://shop.example.com', check_type: 'http', status: 'up' }], links: { next: null } }));
