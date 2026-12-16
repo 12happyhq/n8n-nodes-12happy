@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-- **12happy Incident Trigger**, new: a polling trigger that starts a workflow when an incident opens or is resolved. It works on every plan (the API key needs `incidents:read`), needs no public URL, returns each incident once and oldest first, skips incidents inside a maintenance window, and survives rate limits. The webhook **12happy Trigger** stays as it is, for instant alerts on Pro and Agency.
+- **12happy Incident Trigger**, new: a polling trigger that starts a workflow when an incident opens or is resolved. It works on every plan (the API key needs `incidents:read`), needs no public URL, returns each incident once and oldest first, skips incidents inside a maintenance window, and survives rate limits. *Incident Resolved* also returns outages that opened and closed between two checks; *New Incident* returns slow (degraded) incidents as well as down ones, and the `severity` field says which. The webhook **12happy Trigger** stays as it is, for instant alerts on Pro and Agency.
 - Every request to the 12happy API, the credential test included, now sends `User-Agent: 12happy-n8n/<version>`.
 
 ## 0.1.3

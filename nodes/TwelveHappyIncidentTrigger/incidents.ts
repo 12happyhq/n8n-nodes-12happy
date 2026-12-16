@@ -8,8 +8,8 @@ export interface OpenedState {
 	ids: string[];
 }
 
-export interface ResolvedState {
-	/** The ids that were open at the last poll. */
+export interface ResolvedState extends OpenedState {
+	/** The ids that were open at the last poll. `at` and `ids` are the same marker as for opened: incidents that opened and closed between two polls were never in this list. */
 	open: string[];
 }
 

@@ -88,7 +88,7 @@ Each item has the fields 12happy sends:
 
 **12happy Incident Trigger** checks 12happy at the interval set under **Poll Times** and starts the workflow for each new incident. Use it when you are on the Free plan, or when n8n cannot be reached from the internet. For instant alerts on the Pro and Agency plans, use the [12happy Trigger](#trigger) instead; the two can run side by side.
 
-- **Trigger On:** *New Incident (Opened)*, when a monitor goes down, or *Incident Resolved (Back Up)*, when it recovers.
+- **Trigger On:** *New Incident (Opened)*, when a monitor goes down or gets slow (the `severity` field says which: `down` or `degraded`), or *Incident Resolved (Back Up)*, when it recovers. Resolved also returns outages that opened and closed between two checks.
 - **Start From** (under Additional Options): *Now* (the default) returns only incidents after the workflow is activated. *24 Hours Ago* also returns the incidents of the last 24 hours on the first check.
 - Each incident comes once, oldest first. An incident inside a maintenance window is never returned. If 12happy is busy (HTTP 429) the check is skipped and the next one catches up; nothing is lost.
 - **Test step** returns the newest incident of the chosen kind, so the next nodes have something to work with.

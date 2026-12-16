@@ -8,7 +8,7 @@ import type {
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import { apiRequest, apiRequestAll, organizationPath } from '../TwelveHappy/GenericFunctions';
-import type { PollData } from './incidents';
+import type { OpenedState, PollData } from './incidents';
 import { newlyOpened, noLongerOpen, resolvedOnly } from './incidents';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -56,7 +56,11 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 				name: 'event',
 				type: 'options',
 				options: [
-					{ name: 'New Incident (Opened)', value: 'opened', description: 'A monitor went down' },
+					{
+						name: 'New Incident (Opened)',
+						value: 'opened',
+						description: 'A monitor goes down or gets slow; the severity field says which',
+					},
 					{ name: 'Incident Resolved (Back Up)', value: 'resolved', description: 'A monitor recovered' },
 				],
 				default: 'opened',
@@ -149,10 +153,7 @@ async function pollOpened(this: IPollFunctions, org: string, data: PollData, sta
 			return fresh;
 		}
 		// Starting now: remember where things stand, return nothing.
-		const newest = ((await apiRequest.call(this, 'GET', `${org}/incidents`, undefined, { per_page: 1 })).data as IDataObject[]) ?? [];
-		data.opened = newest.length && newest[0].opened_at
-			? { at: String(newest[0].opened_at), ids: ids(newest) }
-			: { at: startOfNow(), ids: [] };
+		data.opened = await baseline.call(this, org);
 		return [];
 	}
 
@@ -160,6 +161,15 @@ async function pollOpened(this: IPollFunctions, org: string, data: PollData, sta
 	const { fresh, next } = newlyOpened(rows, data.opened);
 	data.opened = next;
 	return fresh;
+}
+
+/** Where things stand now: the newest incident's time and id, or this moment when there is none. */
+async function baseline(this: IPollFunctions, org: string): Promise<OpenedState> {
+	const newest = ((await apiRequest.call(this, 'GET', `${org}/incidents`, undefined, { per_page: 1 })).data as IDataObject[]) ?? [];
+
+	return newest.length && newest[0].opened_at
+		? { at: String(newest[0].opened_at), ids: ids(newest) }
+		: { at: startOfNow(), ids: [] };
 }
 
 async function pollResolved(this: IPollFunctions, org: string, data: PollData, startFrom: string): Promise<IDataObject[]> {
@@ -175,9 +185,16 @@ async function pollResolved(this: IPollFunctions, org: string, data: PollData, s
 			});
 			first = resolvedOnly(closed.filter((r) => Date.parse(String(r.closed_at ?? '')) >= since));
 		}
-		data.resolved = { open: ids(open) };
+		data.resolved = { open: ids(open), ...(await baseline.call(this, org)) };
 		return first;
 	}
+
+	// An outage that opened AND closed since the last poll was never in the open list: read what opened since the
+	// last marker (the same marker as for opened) and take the closed, unsuppressed ones. What was open at the last
+	// poll has an opened_at before the marker or its id in it, so it is never taken twice.
+	const since = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { from: data.resolved.at });
+	const { fresh, next } = newlyOpened(since, data.resolved);
+	const shortOnes = fresh.filter((r) => r.status === 'closed');
 
 	const gone = noLongerOpen(data.resolved.open, open);
 	const looked: IDataObject[] = [];
@@ -190,6 +207,7 @@ async function pollResolved(this: IPollFunctions, org: string, data: PollData, s
 		}
 	}
 	// More resolved at once than looked up: the rest stay "open" in the state and are looked up next time.
-	data.resolved = { open: [...ids(open), ...gone.slice(MAX_LOOKUPS)] };
-	return resolvedOnly(looked);
+	data.resolved = { open: [...ids(open), ...gone.slice(MAX_LOOKUPS)], ...next };
+	// Each once, whichever way it was found.
+	return resolvedOnly([...new Map([...looked, ...shortOnes].map((r) => [String(r.id), r])).values()]);
 }

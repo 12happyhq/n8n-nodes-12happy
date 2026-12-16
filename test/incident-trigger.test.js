@@ -143,6 +143,67 @@ test('Incident Resolved: an incident that is gone (404) is skipped, and a rush o
 	assert.equal(await poll(run(db, staticData2, { event: 'resolved' }, routes)), null, '404 is skipped, not an error');
 });
 
+test('Incident Resolved: an outage that opened and closed between two polls comes once, and not again', async () => {
+	const db = { rows: [inc('old', 1)] };
+	const staticData = {};
+	const routes = { [`GET ${API}/incidents/old`]: incidentRoute(db) };
+	const make = () => run(db, staticData, { event: 'resolved' }, routes);
+	assert.equal(await poll(make()), null);
+
+	// Opens and closes between two polls: never in any open list.
+	db.rows.push(inc('blip', 5, { status: 'closed', closed_at: t(8) }));
+	assert.deepEqual(ids(await poll(make())), ['blip']);
+	assert.equal(await poll(make()), null, 'not again');
+	assert.equal(await poll(make()), null, 'nor on the next');
+});
+
+test('Incident Resolved: one open at the last poll that closes comes once, even with the short ones in the same poll', async () => {
+	const db = { rows: [inc('a', 1)] };
+	const staticData = {};
+	const routes = { [`GET ${API}/incidents/a`]: incidentRoute(db), [`GET ${API}/incidents/still`]: incidentRoute(db) };
+	const make = () => run(db, staticData, { event: 'resolved' }, routes);
+	await poll(make());
+
+	Object.assign(db.rows[0], { status: 'closed', closed_at: t(20) });
+	db.rows.push(inc('blip', 6, { status: 'closed', closed_at: t(9) }), inc('still', 7));
+	const out = ids(await poll(make()));
+	assert.deepEqual(out.sort(), ['a', 'blip'], 'each once; the one still open waits');
+	assert.equal(await poll(make()), null);
+
+	Object.assign(db.rows.find((r) => r.id === 'still'), { status: 'closed', closed_at: t(30) });
+	assert.deepEqual(ids(await poll(make())), ['still']);
+});
+
+test('Incident Resolved: a suppressed outage that opened and closed between polls is not returned', async () => {
+	const db = { rows: [inc('a', 1)] };
+	const staticData = {};
+	const make = () => run(db, staticData, { event: 'resolved' });
+	await poll(make());
+	db.rows.push(inc('quiet', 5, { status: 'closed', closed_at: t(7), suppressed: true }));
+	assert.equal(await poll(make()), null);
+	assert.equal(await poll(make()), null);
+});
+
+test('Incident Resolved: a first poll with Start From now returns none of the old ones, closed or open', async () => {
+	const db = { rows: [inc('old1', 1, { status: 'closed', closed_at: t(2) }), inc('old2', 3), inc('old3', 4, { status: 'closed', closed_at: t(5) })] };
+	const staticData = {};
+	assert.equal(await poll(run(db, staticData, { event: 'resolved' })), null);
+	assert.equal(staticData.resolved.at, t(4));
+	assert.deepEqual(staticData.resolved.open, ['old2']);
+	assert.equal(await poll(run(db, staticData, { event: 'resolved' })), null, 'and the second poll still none');
+});
+
+test('New Incident (Opened) also returns a slow (degraded) incident, and says so in the severity', async () => {
+	const db = { rows: [inc('a', 1)] };
+	const staticData = {};
+	await poll(run(db, staticData));
+	db.rows.push(inc('slow', 3, { severity: 'degraded' }), inc('down', 4, { severity: 'down' }));
+	const out = await poll(run(db, staticData));
+	assert.deepEqual(out[0].map((r) => [r.json.id, r.json.severity]), [['slow', 'degraded'], ['down', 'down']]);
+	const option = node.description.properties.find((p) => p.name === 'event').options[0];
+	assert.match(option.description, /slow/);
+});
+
 test('a 429 returns nothing and loses nothing: the next poll gets what the failed one would have', async () => {
 	const db = { rows: [inc('a', 1)] };
 	const staticData = {};
