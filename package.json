@@ -1,6 +1,6 @@
 {
   "name": "@12happy/n8n-nodes-12happy",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "n8n uptime monitoring node for 12happy: run a workflow when a website goes down or recovers; create, pause and resume monitors (HTTP, keyword, ping, TCP, DNS, SSL); open maintenance windows. For self-hosted n8n.",
   "license": "MIT",
   "homepage": "https://www.12hpy.com/",
@@ -64,7 +64,7 @@
     ]
   },
   "devDependencies": {
-    "@n8n/node-cli": "^1.5.4",
+    "@n8n/node-cli": "^1.6.3",
     "eslint": "9.32.0",
     "prettier": "3.6.2",
     "release-it": "^21.1.0",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- **12happy Trigger**: the monitor picker moved into **Additional Options**, as n8n's community-node lint asks for optional fields. Workflows saved with 0.1.0–0.1.2 keep the monitors they chose: the old setting is still read when Additional Options names none.
+
 ## 0.1.2
 
 - npm description and keywords only, so the package shows up in npm and n8n-node directory searches for uptime monitoring. No code changes; `status-page` dropped from keywords (the node does not manage status pages).

@@ -1,7 +1,8 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { TwelveHappyTrigger, wanted } = require('../dist/nodes/TwelveHappyTrigger/TwelveHappyTrigger.node');
+const { NodeHelpers } = require('n8n-workflow');
+const { TwelveHappyTrigger, wanted, chosenMonitors } = require('../dist/nodes/TwelveHappyTrigger/TwelveHappyTrigger.node');
 const { sign } = require('../dist/nodes/TwelveHappyTrigger/signature');
 const { context, FakeApiError } = require('./helpers');
 
@@ -13,7 +14,7 @@ test('activating creates a signed webhook channel for the chosen monitors', asyn
 	const staticData = {};
 	const ctx = context({
 		staticData,
-		params: { monitorIds: ['m1', 'm2'] },
+		params: { options: { monitorIds: ['m1', 'm2'] } },
 		routes: { [`POST ${API}/organizations/me/alert-channels`]: (o) => ({ data: { id: 'ch1', ...o.body } }) },
 	});
 	assert.equal(await hooks.create.call(ctx), true);
@@ -34,10 +35,52 @@ test('no monitors chosen routes every monitor (the API default)', async () => {
 	assert.equal('monitor_ids' in ctx.calls[0].body, false);
 });
 
+// 0.1.0–0.1.2 saved the monitors at the top level (296 installs). Those
+// workflows must route the same monitors after the update.
+const saved012 = { events: ['incident.opened', 'incident.closed'], monitorIds: ['m1', 'm2'] };
+const channelRoute = { [`POST ${API}/organizations/me/alert-channels`]: { data: { id: 'ch1' } } };
+
+test('a workflow saved by 0.1.2 keeps its monitors through n8n loading the node', async () => {
+	// What n8n does when it loads a saved workflow: keep only declared parameters.
+	const { properties } = new TwelveHappyTrigger().description;
+	const loaded = NodeHelpers.getNodeParameters(properties, saved012, false, false, null);
+	assert.deepEqual(loaded.monitorIds, ['m1', 'm2'], 'the old value is not dropped');
+	const ctx = context({ params: loaded, routes: channelRoute });
+	await hooks.create.call(ctx);
+	assert.deepEqual(ctx.calls[0].body.monitor_ids, ['m1', 'm2']);
+});
+
+test('Additional Options wins over the old top-level value; empty options fall back to it', async () => {
+	const both = context({ params: { ...saved012, options: { monitorIds: ['m3'] } }, routes: channelRoute });
+	await hooks.create.call(both);
+	assert.deepEqual(both.calls[0].body.monitor_ids, ['m3']);
+
+	const emptyOptions = context({ params: { ...saved012, options: { monitorIds: [] } }, routes: channelRoute });
+	await hooks.create.call(emptyOptions);
+	assert.deepEqual(emptyOptions.calls[0].body.monitor_ids, ['m1', 'm2']);
+});
+
+test('monitorIds is in Additional Options, and the old one is a hidden field', () => {
+	const { properties } = new TwelveHappyTrigger().description;
+	const options = properties.find((p) => p.name === 'options');
+	assert.equal(options.type, 'collection');
+	assert.equal(options.displayName, 'Additional Options');
+	assert.equal(options.options.find((o) => o.name === 'monitorIds').type, 'multiOptions');
+	assert.equal(properties.find((p) => p.name === 'monitorIds').type, 'hidden');
+});
+
+test('chosenMonitors: arrays, comma-separated expressions, and nothing chosen', () => {
+	assert.deepEqual(chosenMonitors(['a', 'b'], ['c']), ['a', 'b']);
+	assert.deepEqual(chosenMonitors(undefined, ['c']), ['c']);
+	assert.deepEqual(chosenMonitors('a, b,', []), ['a', 'b']);
+	assert.deepEqual(chosenMonitors([], undefined), []);
+	assert.deepEqual(chosenMonitors(undefined, undefined), []);
+});
+
 test('listening for a test event routes no real monitor and asks 12happy for a test alert', async () => {
 	const ctx = context({
 		mode: 'manual',
-		params: { monitorIds: ['m1'] },
+		params: { options: { monitorIds: ['m1'] } },
 		routes: {
 			[`POST ${API}/organizations/me/alert-channels`]: { data: { id: 'ch9' } },
 			[`POST ${API}/alert-channels/ch9/test`]: { data: { delivered: true } },
