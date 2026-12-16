@@ -9,7 +9,7 @@ import type {
 	IWebhookFunctions,
 	JsonObject,
 } from 'n8n-workflow';
-import { NodeApiError } from 'n8n-workflow';
+import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { USER_AGENT } from './version';
 
 export const BASE_URL = 'https://be.12hpy.com/v1';
@@ -19,11 +19,24 @@ const MAX_PAGES = 100;
 
 type Context = IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions | IPollFunctions | IWebhookFunctions;
 
-/** The organization the credential acts on: its own ("me") unless an ID is set. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The organization the credential acts on: its own ("me") unless an ID is set. Only empty, "me" or an organization's
+ * UUID: anything else (".." would climb out of /organizations and read another address) is refused, here, so every node
+ * that builds a path from it is covered.
+ */
 export async function organizationPath(this: Context): Promise<string> {
 	const credentials = await this.getCredentials('twelveHappyApi');
 	const id = String(credentials.organization ?? '').trim();
-	return `/organizations/${encodeURIComponent(id || 'me')}`;
+	if (id !== '' && id.toLowerCase() !== 'me' && !UUID.test(id)) {
+		throw new NodeOperationError(
+			this.getNode(),
+			'The Organization ID in the 12happy API credential is not an organization ID. Leave it empty for your own account, or paste the client organization\'s ID (it looks like 0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff).',
+		);
+	}
+
+	return `/organizations/${encodeURIComponent(id.toLowerCase() === 'me' ? 'me' : id || 'me')}`;
 }
 
 /** One call to the 12happy API, with the key from the credential. */

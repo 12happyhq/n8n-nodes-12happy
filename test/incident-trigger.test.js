@@ -319,25 +319,36 @@ test('a failed poll leaves the cursor as it was, so nothing is skipped', async (
 test('an Organization ID in the credential reads that client account\'s feed, not the key\'s own, and the cursor is that feed\'s', async () => {
 	const clientDb = { events: [ev('incident.opened', { id: 900 })] };
 	const ownDb = { events: [ev('incident.opened', { id: 901 })] };
-	const routes = { ...feed(ownDb), ...feed(clientDb, Infinity, 'client-1') };
+	const routes = { ...feed(ownDb), ...feed(clientDb, Infinity, '0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff') };
 	const staticData = {};
-	const credentials = { organization: 'client-1' };
+	const credentials = { organization: '0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff' };
 	const first = context({ staticData, params: { event: 'opened' }, credentials, routes });
 	assert.equal(await poll(first), null);
-	assert.equal(first.calls[0].url, `${API}/organizations/client-1/events`);
+	assert.equal(first.calls[0].url, `${API}/organizations/0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff/events`);
 	assert.equal(staticData.cursor, clientDb.events[0].cursor);
 
-	clientDb.events.push(ev('incident.opened', { id: 905, organization_id: 'client-1' }));
+	clientDb.events.push(ev('incident.opened', { id: 905, organization_id: '0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff' }));
 	ownDb.events.push(ev('incident.opened', { id: 906 }));
 	const out = await poll(context({ staticData, params: { event: 'opened' }, credentials, routes }));
 	assert.deepEqual(ids(out), [905], 'only the client account\'s event');
-	assert.equal(out[0][0].json.organization_id, 'client-1');
+	assert.equal(out[0][0].json.organization_id, '0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff');
 });
 
-test('an Organization ID is put in the path safely', async () => {
-	const ctx = context({ staticData: {}, params: { event: 'opened' }, credentials: { organization: 'a/b c' }, routes: {} });
-	await poll(ctx).catch(() => null);
-	assert.equal(ctx.calls[0].url, `${API}/organizations/a%2Fb%20c/events`);
+test('an Organization ID that is not "me" or an organization id is refused before any request: "..", a path, a query', async () => {
+	for (const bad of ['..', '../x', 'me/monitors?x=', 'a/b c', 'client-1', '%2e%2e', '.']) {
+		const ctx = context({ staticData: {}, params: { event: 'opened' }, credentials: { organization: bad }, routes: {} });
+		const error = await poll(ctx).then(() => null, (e) => e);
+		assert.ok(error, `${bad} is refused`);
+		assert.match(error.message, /not an organization ID/, bad);
+		assert.equal(ctx.calls.length, 0, `${bad}: nothing was requested`);
+	}
+
+	// "me", empty and a UUID (any case, with spaces around it) are fine.
+	for (const [value, path] of [['', 'me'], ['  ', 'me'], ['me', 'me'], ['ME', 'me'], ['0194F2C0-AAAA-7BBB-8CCC-DDDDEEEEFFFF  ', '0194F2C0-AAAA-7BBB-8CCC-DDDDEEEEFFFF']]) {
+		const ctx = context({ staticData: {}, params: { event: 'opened' }, credentials: { organization: value }, routes: { [eventsOf(path)]: { data: [], meta: { next_cursor: cursor(0), has_more: false } } } });
+		await poll(ctx);
+		assert.equal(ctx.calls[0].url, `${API}/organizations/${path}/events`, JSON.stringify(value));
+	}
 });
 
 test('testing the node in the editor returns the newest event of the kind and keeps no state', async () => {

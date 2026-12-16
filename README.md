@@ -27,7 +27,7 @@ On self-hosted n8n, if **Instance settings > Community nodes** shows no **Instal
    - The quickest way to get all of that: create the key with the console's **For automation tools** button. A key that already exists cannot be given a scope afterwards: for the Incident Trigger make a new key and put it in the credential (on the Free plan, which has one key, revoke the old one first).
 3. In n8n, create a **12happy API** credential and paste the key.
 
-**Organization ID** is optional. Leave it empty to work in your own account. On the Agency plan, enter a client organization's ID to manage that client's monitors, and to read that client's events with the Incident Trigger.
+**Organization ID** is optional, and is either empty, `me` or an organization's ID (a UUID like `0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff`): anything else is refused with a clear message. Leave it empty to work in your own account. On the Agency plan, enter a client organization's ID to manage that client's monitors, and to read that client's events with the Incident Trigger.
 
 ## Operations
 
