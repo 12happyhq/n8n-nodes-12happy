@@ -7,7 +7,7 @@ import type {
 	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
-import { apiRequest, apiRequestAll, organizationPath } from '../TwelveHappy/GenericFunctions';
+import { apiRequest, organizationPath } from '../TwelveHappy/GenericFunctions';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -19,8 +19,6 @@ const MAX_PAGES = 100;
 interface PollData {
 	/** The feed's own cursor (incident_events.id, which only grows and is never backdated). */
 	cursor?: string;
-	/** The first poll has not reached the end of the feed yet (the page cap): keep walking, return nothing old. */
-	starting?: boolean;
 }
 
 /** The event type each option reads. A slow (degraded) incident is a different event, monitor.degraded. */
@@ -57,7 +55,7 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 		properties: [
 			{
 				displayName:
-					'This trigger checks 12happy at the interval set under Poll Times, so it works on every plan and behind a firewall. It reads the account of the API key, which needs the events:read scope (add monitors:read to also get each monitor\'s name and address). For instant alerts on the Pro and Agency plans, use the 12happy Trigger instead.',
+					'This trigger checks 12happy at the interval set under Poll Times, so it works on every plan and behind a firewall. The API key needs the events:read scope, plus monitors:read or incidents:read to also get each monitor\'s address (without one of them the address is empty; the name and type always come). The key made with "For automation tools" in the 12happy console has all of that. It reads the account of the key, or the client organization named by Organization ID in the credential. For instant alerts on the Pro and Agency plans, use the 12happy Trigger instead.',
 				name: 'notice',
 				type: 'notice',
 				default: '',
@@ -118,17 +116,6 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 		const type = EVENT_TYPE[event] ?? EVENT_TYPE.opened;
 
 		try {
-			// The feed has no organization in its path: it is the key's own. An Organization ID in the credential
-			// (an agency acting for a client) would be ignored by the API and the wrong account's events returned,
-			// so it is refused here rather than read.
-			const credentials = await this.getCredentials('twelveHappyApi');
-			if (String(credentials.organization ?? '').trim() !== '') {
-				throw new NodeOperationError(
-					this.getNode(),
-					'The Incident Trigger reads the account of the API key, not a client organization. Leave Organization ID empty and use a key made in that account.',
-				);
-			}
-
 			const rows =
 				this.getMode() === 'manual'
 					? await sample.call(this, type)
@@ -136,7 +123,7 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 
 			if (!rows.length) return null;
 
-			return [this.helpers.returnJsonArray(await flatten.call(this, rows))];
+			return [this.helpers.returnJsonArray(flatten(rows))];
 		} catch (error) {
 			if (error instanceof NodeOperationError) throw new NodeOperationError(this.getNode(), error.message);
 			const code = (error as NodeApiError).httpCode;
@@ -148,7 +135,7 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 					this.getNode(),
 					code === '401'
 						? 'The 12happy API refused the API key (401). Check the 12happy API credential.'
-						: 'The 12happy API key may not read events (403). Give the key the events:read scope.',
+						: 'The 12happy API key may not read events (403). Make a key with "For automation tools" in the 12happy console, or give it the events:read scope (a key already made cannot get a scope added: make a new one and replace it in the credential).',
 				);
 			}
 			throw new NodeApiError(this.getNode(), error as JsonObject);
@@ -156,41 +143,45 @@ export class TwelveHappyIncidentTrigger implements INodeType {
 	}
 }
 
-/** One page of the feed after `since`, only events of `type`. */
-async function page(this: IPollFunctions, type: string, since?: string): Promise<FeedPage> {
+/**
+ * One page of the feed of the credential's account (its own, or the client organization named in the credential), only
+ * events of `type`. `since` is the saved cursor, or "latest" to start from now; `after` is an ISO time for the first
+ * read of the last day.
+ */
+async function page(this: IPollFunctions, type: string, since?: string, after?: string): Promise<FeedPage> {
 	const qs: IDataObject = { event_type: type, limit: PAGE };
 	if (since) qs.since = since;
+	if (after) qs.occurred_after = after;
+	const org = await organizationPath.call(this);
 
-	return (await apiRequest.call(this, 'GET', '/events', undefined, qs)) as FeedPage;
+	return (await apiRequest.call(this, 'GET', `${org}/events`, undefined, qs)) as FeedPage;
 }
 
 /**
  * The events since the saved cursor, oldest first. The cursor is saved only when the whole walk worked, so a failed or
  * rate-limited poll loses nothing. Past the page cap the cursor is saved where the walk stopped and the next poll goes on.
+ *
+ * The first poll never walks the history: "Now" asks for since=latest, which answers an empty page with the end of the
+ * feed as its cursor; "24 Hours Ago" asks for occurred_after a day ago, and the page's cursor is where it ended.
  */
 async function walk(this: IPollFunctions, type: string, data: PollData, startFrom: string): Promise<IDataObject[]> {
 	const rows: IDataObject[] = [];
-	let cursor = data.cursor;
+	const first = data.cursor === undefined;
+	const after = first && startFrom === '24h' ? new Date(Date.now() - DAY_MS).toISOString() : undefined;
+	let cursor = first && startFrom !== '24h' ? 'latest' : data.cursor;
 	let more = true;
 
 	for (let pages = 0; more && pages < MAX_PAGES; pages++) {
-		const res = await page.call(this, type, cursor);
+		const res = await page.call(this, type, cursor, after);
 		rows.push(...(res.data ?? []));
 		cursor = res.meta?.next_cursor ?? cursor;
 		more = res.meta?.has_more === true && (res.data ?? []).length > 0;
 	}
 
-	const starting = data.cursor === undefined || data.starting === true;
-	data.cursor = cursor;
-	data.starting = starting && more;
+	// An empty first page still gives the end of the feed; without a cursor at all, "latest" is asked again next time.
+	data.cursor = cursor === 'latest' ? undefined : cursor;
 
-	if (!starting) return rows;
-	// The first poll (or the walk to the feed's end that it began): nothing old, unless a day was asked for.
-	if (startFrom !== '24h') return [];
-
-	const since = Date.now() - DAY_MS;
-
-	return rows.filter((r) => Date.parse(String(r.occurred_at ?? '')) >= since);
+	return rows;
 }
 
 /** The test step: the newest event of the kind, found by walking the (filtered) feed, with no state kept. */
@@ -209,30 +200,32 @@ async function sample(this: IPollFunctions, type: string): Promise<IDataObject[]
 }
 
 /**
- * One flat item per event. The event's own payload has the monitor's id, the severity, the cause and the regions, but
- * not the monitor's name or address: those come from one list of the monitors, when the key may read them (monitors:read),
- * and are left out when it may not.
+ * One flat item per event. The event carries the monitor (name, type, and the address when the key may read monitors
+ * or incidents) and the incident (opened_at, closed_at) as they are now, null where the event has none (a maintenance
+ * window for the whole account has no monitor; a certificate or DNS event has no incident).
  */
-async function flatten(this: IPollFunctions, rows: IDataObject[]): Promise<IDataObject[]> {
-	let monitors = new Map<string, IDataObject>();
-	try {
-		const org = await organizationPath.call(this);
-		const list = await apiRequestAll.call(this, `${org}/monitors`, 1000);
-		monitors = new Map(list.map((m) => [String(m.id), m]));
-	} catch {
-		// No monitors:read, or a busy API: the events are still delivered, without names.
-	}
-
+function flatten(rows: IDataObject[]): IDataObject[] {
 	return rows.map((row) => {
 		const payload = (row.data ?? {}) as IDataObject;
-		const monitor = monitors.get(String(row.monitor_id));
-		const item: IDataObject = {
+		const monitor = (row.monitor ?? null) as IDataObject | null;
+		const incident = (row.incident ?? null) as IDataObject | null;
+		const opened = (incident?.opened_at ?? null) as string | null;
+		const closed = (incident?.closed_at ?? null) as string | null;
+
+		return {
 			event: row.event,
 			event_id: row.id,
 			cursor: row.cursor,
 			occurred_at: row.occurred_at,
-			incident_id: row.incident_id,
-			monitor_id: row.monitor_id,
+			organization_id: row.organization_id ?? null,
+			incident_id: row.incident_id ?? null,
+			monitor_id: row.monitor_id ?? null,
+			monitor_name: monitor?.name ?? null,
+			monitor_target: monitor?.target ?? null,
+			monitor_type: monitor?.check_type ?? null,
+			opened_at: opened,
+			closed_at: closed,
+			duration_seconds: opened !== null && closed !== null ? Math.max(0, Math.round((Date.parse(closed) - Date.parse(opened)) / 1000)) : null,
 			severity: payload.severity ?? null,
 			status: payload.status ?? null,
 			cause: payload.cause ?? null,
@@ -240,11 +233,5 @@ async function flatten(this: IPollFunctions, rows: IDataObject[]): Promise<IData
 			confirming_regions: payload.confirming_regions ?? [],
 			is_flapping: payload.is_flapping ?? false,
 		};
-		if (monitor) {
-			item.monitor_name = monitor.name ?? null;
-			item.monitor_target = monitor.target ?? null;
-		}
-
-		return item;
 	});
 }

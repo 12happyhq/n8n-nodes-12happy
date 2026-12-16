@@ -23,10 +23,11 @@ On self-hosted n8n, if **Instance settings > Community nodes** shows no **Instal
    - To read monitors, the key needs `monitors:read`.
    - To create, pause and resume monitors and open maintenance windows, it needs `monitors:write`.
    - For the **12happy Trigger** (webhook), it needs `channels:write`.
-   - For the **12happy Incident Trigger** (polling), it needs `events:read` (and `monitors:read` for the monitor's name and address).
+   - For the **12happy Incident Trigger** (polling), it needs `events:read`, plus `monitors:read` or `incidents:read` for the monitor's address (without one of them the address is empty).
+   - The quickest way to get all of that: create the key with the console's **For automation tools** button. A key that already exists cannot be given a scope afterwards: for the Incident Trigger make a new key and put it in the credential (on the Free plan, which has one key, revoke the old one first).
 3. In n8n, create a **12happy API** credential and paste the key.
 
-**Organization ID** is optional. Leave it empty to work in your own account. On the Agency plan, enter a client organization's ID to manage that client's monitors.
+**Organization ID** is optional. Leave it empty to work in your own account. On the Agency plan, enter a client organization's ID to manage that client's monitors, and to read that client's events with the Incident Trigger.
 
 ## Operations
 
@@ -88,14 +89,15 @@ Each item has the fields 12happy sends:
 
 **12happy Incident Trigger** checks 12happy at the interval set under **Poll Times** and starts the workflow for each new event. Use it when you are on the Free plan, or when n8n cannot be reached from the internet. For instant alerts on the Pro and Agency plans, use the [12happy Trigger](#trigger) instead; the two can run side by side.
 
-It reads the account's event feed (`GET /v1/events`), the same list 12happy's webhooks are made from, so nothing is lost when n8n is off, busy or slow: it carries on from where it stopped, in order.
+It reads the account's event feed (`GET /v1/organizations/{id}/events`), the same list 12happy's webhooks are made from, so nothing is lost when n8n is off, busy or slow: it carries on from where it stopped, in order.
 
 - **Trigger On:** *New Incident (Opened)*, when a monitor goes down (the `incident.opened` event), or *Incident Resolved (Back Up)*, when it recovers (`incident.closed`, from down or from slow). A slow monitor opening as *degraded* is a different event (`monitor.degraded`) and is not returned. An incident inside a maintenance window raises no event, so it is never returned.
-- **Start From** (under Additional Options): *Now* (the default) returns only events after the workflow is activated. *24 Hours Ago* also returns the events of the last 24 hours on the first check.
+- **Start From** (under Additional Options): *Now* (the default) returns only events after the workflow is activated (the first check asks the feed for `since=latest`, so a long history is never read). *24 Hours Ago* also returns the events of the last 24 hours on the first check (`occurred_after`).
 - Each event comes once, oldest first. If 12happy is busy (HTTP 429) the check is skipped and the next one catches up; nothing is lost.
 - **Test step** returns the newest event of the chosen kind, so the next nodes have something to work with.
-- The key needs the `events:read` scope. Add `monitors:read` to also get each monitor's name and address; without it the items have no `monitor_name` and `monitor_target`.
-- It reads the account the API key belongs to. Leave **Organization ID** empty: an agency that wants a client's events uses a key made in the client's account.
+- The key needs the `events:read` scope, plus `monitors:read` or `incidents:read` to get each monitor's address: without one of them `monitor_target` is `null`. The monitor's name and type, and the incident's times, come with every event. The console's **For automation tools** key has all of it; a key made before this was added needs replacing.
+- It reads the account the API key belongs to, or, when **Organization ID** is set in the credential (an agency with a client organization's ID), that client's account, and only that account's events. The saved place in the feed belongs to the workflow, so give each client its own workflow or its own credential.
+- An event with no monitor (a maintenance window for the whole account) has `null` for the monitor's fields, and one with no incident (a certificate, DNS or domain event) for the incident's times.
 
 Each item is one event:
 
@@ -107,8 +109,13 @@ Each item is one event:
   "occurred_at": "2026-12-16T12:00:00+00:00",
   "incident_id": "5f0c…",
   "monitor_id": "9b1d7c2e-…",
+  "organization_id": "0b8f…",
   "monitor_name": "Shop",
   "monitor_target": "https://shop.example.com",
+  "monitor_type": "http",
+  "opened_at": "2026-12-16T12:00:00+00:00",
+  "closed_at": null,
+  "duration_seconds": null,
   "severity": "down",
   "status": "down",
   "cause": "timeout",

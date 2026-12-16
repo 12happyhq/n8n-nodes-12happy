@@ -6,8 +6,8 @@ const pkg = require('../package.json');
 const { context, FakeApiError } = require('./helpers');
 
 const API = 'https://be.12hpy.com/v1';
-const EVENTS = `GET ${API}/events`;
-const MONITORS = `GET ${API}/organizations/me/monitors`;
+const eventsOf = (org) => `GET ${API}/organizations/${org}/events`;
+const EVENTS = eventsOf('me');
 const node = new TwelveHappyIncidentTrigger();
 const poll = (ctx) => node.poll.call(ctx);
 
@@ -19,21 +19,32 @@ const ev = (event, over = {}) => {
 	const id = over.id ?? ++nextId;
 	return {
 		cursor: cursor(id), id, event, occurred_at: t(id), organization_id: 'o1', incident_id: `inc${id}`, monitor_id: `m${id}`,
+		monitor: { name: `Shop ${id}`, target: `https://shop${id}.example.com`, check_type: 'http' },
+		incident: { opened_at: '2026-12-16T09:00:00+00:00', closed_at: event === 'incident.closed' ? '2026-12-16T09:30:00+00:00' : null },
 		data: { monitor_id: `m${id}`, status: event === 'incident.closed' ? 'up' : 'down', severity: 'down', cause: 'timeout', cause_detail: 'No answer', confirming_regions: ['ams', 'nyc'], is_flapping: false },
 		...over,
 	};
 };
 const ids = (out) => (out === null ? null : out[0].map((r) => r.json.event_id));
 
-/** The feed, honouring since (exclusive), event_type and limit like the API; `pageSize` forces small pages. */
-function feed(db, pageSize = Infinity) {
+/**
+ * The feed as the API answers it for one account: since (exclusive, or "latest"), occurred_after, event_type and limit, and
+ * an empty page's cursor is the end of the feed (with since=latest or occurred_after and no since) or the since it was given.
+ */
+function feed(db, pageSize = Infinity, org = 'me') {
 	return {
-		[EVENTS]: (o) => {
-			const since = o.qs?.since ? Number(String(o.qs.since).replace(/^evt_/, '')) : 0;
-			const rows = db.events.filter((e) => e.id > since && (!o.qs?.event_type || e.event === o.qs.event_type)).sort((a, b) => a.id - b.id);
+		[eventsOf(org)]: (o) => {
+			const end = db.events.reduce((m, e) => Math.max(m, e.id), 0);
+			const latest = o.qs?.since === 'latest';
+			const since = latest ? end : o.qs?.since ? Number(String(o.qs.since).replace(/^evt_/, '')) : 0;
+			const after = o.qs?.occurred_after ? Date.parse(o.qs.occurred_after) : null;
+			const rows = db.events
+				.filter((e) => e.id > since && (!o.qs?.event_type || e.event === o.qs.event_type) && (after === null || Date.parse(e.occurred_at) > after))
+				.sort((a, b) => a.id - b.id);
 			const limit = Math.min(o.qs?.limit ?? 100, pageSize);
 			const out = rows.slice(0, limit);
-			return { data: out, meta: { next_cursor: out.length ? out[out.length - 1].cursor : cursor(since), has_more: rows.length > limit, limit } };
+			const resume = after !== null && !o.qs?.since ? end : since;
+			return { data: out, meta: { next_cursor: out.length ? out[out.length - 1].cursor : cursor(resume), has_more: rows.length > limit, limit } };
 		},
 	};
 }
@@ -49,7 +60,9 @@ test('it is a polling trigger with no webhook, in the package, and the key needs
 	assert.ok(pkg.n8n.nodes.includes('dist/nodes/TwelveHappyIncidentTrigger/TwelveHappyIncidentTrigger.node.js'));
 	const notice = d.properties.find((p) => p.name === 'notice').displayName;
 	assert.match(notice, /events:read/);
-	assert.doesNotMatch(notice, /incidents:read/);
+	assert.match(notice, /monitors:read or incidents:read/);
+	assert.match(notice, /For automation tools/);
+	assert.match(notice, /Organization ID/);
 });
 
 test('it asks the feed for one event type, a page of 1000, and resumes after the cursor', async () => {
@@ -57,8 +70,8 @@ test('it asks the feed for one event type, a page of 1000, and resumes after the
 	const staticData = {};
 	const first = run(db, staticData);
 	await poll(first);
-	assert.equal(first.calls[0].url, `${API}/events`);
-	assert.deepEqual(first.calls[0].qs, { event_type: 'incident.opened', limit: 1000 });
+	assert.equal(first.calls[0].url, `${API}/organizations/me/events`);
+	assert.deepEqual(first.calls[0].qs, { event_type: 'incident.opened', limit: 1000, since: 'latest' }, 'the first poll starts from now');
 
 	const saved = staticData.cursor;
 	const second = run(db, staticData, { event: 'resolved' });
@@ -72,7 +85,7 @@ test('the first poll on "now" returns nothing, remembers the end of the feed, an
 	const db = { events: [ev('incident.opened'), ev('incident.opened'), ev('incident.closed')] };
 	const staticData = {};
 	assert.equal(await poll(run(db, staticData)), null);
-	assert.equal(staticData.cursor, db.events[1].cursor);
+	assert.equal(staticData.cursor, db.events[2].cursor, 'the end of the feed, whatever the type of its last event');
 	assert.equal(await poll(run(db, staticData)), null, 'nothing new');
 
 	db.events.push(ev('incident.opened'));
@@ -165,13 +178,12 @@ test('past the page cap the cursor is saved and the next poll goes on, with noth
 	assert.deepEqual([...first, ...second], db.events.map((e) => e.id));
 });
 
-test('the first poll that hits the page cap keeps walking next time and still returns nothing old', async () => {
+test('the first poll on "now" never walks the history: one request, however many old events there are', async () => {
 	const db = { events: Array.from({ length: 150 }, () => ev('incident.opened')) };
 	const staticData = {};
-	assert.equal(await poll(run(db, staticData, {}, {}, 1)), null);
-	assert.equal(staticData.starting, true);
-	assert.equal(await poll(run(db, staticData, {}, {}, 1)), null, 'the rest of the old ones are not returned');
-	assert.equal(staticData.starting, false);
+	const first = run(db, staticData, {}, {}, 1);
+	assert.equal(await poll(first), null);
+	assert.equal(first.calls.length, 1);
 	assert.equal(staticData.cursor, db.events[149].cursor);
 
 	db.events.push(ev('incident.opened'));
@@ -184,35 +196,70 @@ test('Start From 24 hours ago returns the events of the last day on the first po
 	const db = { events: [ev('incident.opened', { occurred_at: old }), ev('incident.opened', { occurred_at: recent })] };
 	const staticData = {};
 	const params = { options: { startFrom: '24h' } };
-	assert.deepEqual(ids(await poll(run(db, staticData, params))), [db.events[1].id]);
+	const first = run(db, staticData, params);
+	assert.deepEqual(ids(await poll(first)), [db.events[1].id]);
+	// The first request asks only for the last day, by time, from no cursor.
+	assert.equal(first.calls[0].qs.since, undefined);
+	assert.ok(Math.abs(Date.parse(first.calls[0].qs.occurred_after) - (Date.now() - 86400000)) < 60000);
 	assert.equal(await poll(run(db, staticData, params)), null);
 	db.events.push(ev('incident.opened'));
 	assert.deepEqual(ids(await poll(run(db, staticData, params))), [db.events[2].id]);
 });
 
-test('the item is flat: the event, the incident and monitor, the cause and the regions, with names when the key may read monitors', async () => {
-	const db = { events: [] };
+test('Start From 24 hours ago on a quiet day still saves where the feed ends, so the next poll does not start over', async () => {
+	const db = { events: [ev('incident.opened', { occurred_at: new Date(Date.now() - 3 * 86400 * 1000).toISOString() })] };
 	const staticData = {};
-	await poll(run(db, staticData));
-	db.events.push(ev('incident.opened', { id: 50, incident_id: 'inc-a', monitor_id: 'mon-a' }));
-	const monitors = { [MONITORS]: { data: [{ id: 'mon-a', name: 'Shop', target: 'https://shop.example.com' }], links: { next: null } } };
-
-	const out = await poll(run(db, staticData, {}, monitors));
-	assert.deepEqual(out[0][0].json, {
-		event: 'incident.opened', event_id: 50, cursor: cursor(50), occurred_at: t(50), incident_id: 'inc-a', monitor_id: 'mon-a',
-		severity: 'down', status: 'down', cause: 'timeout', cause_detail: 'No answer', confirming_regions: ['ams', 'nyc'], is_flapping: false,
-		monitor_name: 'Shop', monitor_target: 'https://shop.example.com',
-	});
+	const params = { options: { startFrom: '24h' } };
+	assert.equal(await poll(run(db, staticData, params)), null);
+	assert.equal(staticData.cursor, db.events[0].cursor);
+	const next = run(db, staticData, params);
+	assert.equal(await poll(next), null);
+	assert.equal(next.calls[0].qs.occurred_after, undefined, 'only the first poll asks for the last day');
+	assert.equal(next.calls[0].qs.since, db.events[0].cursor);
 });
 
-test('without monitors:read the events still come, without names', async () => {
+test('the item is flat, and the monitor and the incident come from the event itself: one request, no monitors list', async () => {
+	const db = { events: [] };
+	const staticData = {};
+	await poll(run(db, staticData, { event: 'resolved' }));
+	db.events.push(ev('incident.closed', { id: 50, incident_id: 'inc-a', monitor_id: 'mon-a', monitor: { name: 'Shop', target: 'https://shop.example.com', check_type: 'http' } }));
+
+	const ctx = run(db, staticData, { event: 'resolved' });
+	const out = await poll(ctx);
+	assert.deepEqual(out[0][0].json, {
+		event: 'incident.closed', event_id: 50, cursor: cursor(50), occurred_at: t(50), organization_id: 'o1', incident_id: 'inc-a', monitor_id: 'mon-a',
+		monitor_name: 'Shop', monitor_target: 'https://shop.example.com', monitor_type: 'http',
+		opened_at: '2026-12-16T09:00:00+00:00', closed_at: '2026-12-16T09:30:00+00:00', duration_seconds: 1800,
+		severity: 'down', status: 'up', cause: 'timeout', cause_detail: 'No answer', confirming_regions: ['ams', 'nyc'], is_flapping: false,
+	});
+	assert.equal(ctx.calls.every((c) => c.url.endsWith('/events')), true, 'nothing but the feed was read');
+});
+
+test('a key with only events:read gets the name and the type, and the address is null; an open incident has no close', async () => {
 	const db = { events: [] };
 	const staticData = {};
 	await poll(run(db, staticData));
-	db.events.push(ev('incident.opened'));
-	const out = await poll(run(db, staticData, {}, { [MONITORS]: new FakeApiError(403, { detail: 'Missing scope.' }) }));
-	assert.equal(out[0].length, 1);
-	assert.equal('monitor_name' in out[0][0].json, false);
+	db.events.push(ev('incident.opened', { monitor: { name: 'Shop', target: null, check_type: 'http' }, incident: { opened_at: '2026-12-16T09:00:00+00:00', closed_at: null } }));
+	const item = (await poll(run(db, staticData)))[0][0].json;
+	assert.equal(item.monitor_name, 'Shop');
+	assert.equal(item.monitor_target, null);
+	assert.equal(item.monitor_type, 'http');
+	assert.equal(item.closed_at, null);
+	assert.equal(item.duration_seconds, null);
+});
+
+test('an event without a monitor (a maintenance window) and without an incident comes with nulls', async () => {
+	const db = { events: [] };
+	const staticData = {};
+	await poll(run(db, staticData));
+	db.events.push(ev('incident.opened', { monitor_id: null, incident_id: null, monitor: null, incident: null }));
+	const item = (await poll(run(db, staticData)))[0][0].json;
+	assert.equal(item.monitor_id, null);
+	assert.equal(item.monitor_name, null);
+	assert.equal(item.monitor_target, null);
+	assert.equal(item.monitor_type, null);
+	assert.equal(item.opened_at, null);
+	assert.equal(item.duration_seconds, null);
 });
 
 test('a 429 returns nothing and loses nothing: the next poll gets what the failed one would have', async () => {
@@ -269,12 +316,28 @@ test('a failed poll leaves the cursor as it was, so nothing is skipped', async (
 	assert.deepEqual(ids(await poll(run(db, staticData))), [db.events[0].id]);
 });
 
-test('an Organization ID in the credential is refused, not read as another account, and nothing is requested', async () => {
-	const ctx = context({ staticData: {}, params: { event: 'opened' }, credentials: { organization: 'client-org' }, routes: {} });
-	const error = await poll(ctx).then(() => null, (e) => e);
-	assert.ok(error);
-	assert.match(error.message, /Organization ID empty/);
-	assert.equal(ctx.calls.length, 0);
+test('an Organization ID in the credential reads that client account\'s feed, not the key\'s own, and the cursor is that feed\'s', async () => {
+	const clientDb = { events: [ev('incident.opened', { id: 900 })] };
+	const ownDb = { events: [ev('incident.opened', { id: 901 })] };
+	const routes = { ...feed(ownDb), ...feed(clientDb, Infinity, 'client-1') };
+	const staticData = {};
+	const credentials = { organization: 'client-1' };
+	const first = context({ staticData, params: { event: 'opened' }, credentials, routes });
+	assert.equal(await poll(first), null);
+	assert.equal(first.calls[0].url, `${API}/organizations/client-1/events`);
+	assert.equal(staticData.cursor, clientDb.events[0].cursor);
+
+	clientDb.events.push(ev('incident.opened', { id: 905, organization_id: 'client-1' }));
+	ownDb.events.push(ev('incident.opened', { id: 906 }));
+	const out = await poll(context({ staticData, params: { event: 'opened' }, credentials, routes }));
+	assert.deepEqual(ids(out), [905], 'only the client account\'s event');
+	assert.equal(out[0][0].json.organization_id, 'client-1');
+});
+
+test('an Organization ID is put in the path safely', async () => {
+	const ctx = context({ staticData: {}, params: { event: 'opened' }, credentials: { organization: 'a/b c' }, routes: {} });
+	await poll(ctx).catch(() => null);
+	assert.equal(ctx.calls[0].url, `${API}/organizations/a%2Fb%20c/events`);
 });
 
 test('testing the node in the editor returns the newest event of the kind and keeps no state', async () => {
