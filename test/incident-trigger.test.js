@@ -204,6 +204,53 @@ test('New Incident (Opened) also returns a slow (degraded) incident, and says so
 	assert.match(option.description, /slow/);
 });
 
+/** The list route, with something that happens right after the OPEN list is read (before "opened since"). */
+function racing(db, afterOpenRead) {
+	const base = api(db)[LIST];
+	return { [LIST]: (o) => { const out = base(o); if (o.qs?.status === 'open') afterOpenRead(); return out; } };
+}
+
+test('Incident Resolved race (a): an incident that opens between the two reads is still reported when it recovers', async () => {
+	const db = { rows: [inc('a', 1)] };
+	const staticData = {};
+	const routes = { [`GET ${API}/incidents/x`]: incidentRoute(db) };
+	await poll(context({ staticData, params: { event: 'resolved' }, routes: { ...api(db), ...routes } }));
+
+	// X opens after the open list was read and before "opened since" is.
+	let once = true;
+	const raced = context({ staticData, params: { event: 'resolved' }, routes: { ...racing(db, () => { if (once) { once = false; db.rows.push(inc('x', 5)); } }), ...routes } });
+	assert.equal(await poll(raced), null, 'still open: nothing to return yet');
+	assert.ok(staticData.resolved.open.includes('x'), 'it is in the saved list, though the open read missed it');
+
+	Object.assign(db.rows.find((r) => r.id === 'x'), { status: 'closed', closed_at: t(9) });
+	assert.deepEqual(ids(await poll(context({ staticData, params: { event: 'resolved' }, routes: { ...api(db), ...routes } }))), ['x']);
+	assert.equal(await poll(context({ staticData, params: { event: 'resolved' }, routes: { ...api(db), ...routes } })), null);
+});
+
+test('Incident Resolved race (b): one in the open list that closes before the second read comes once, not again as "gone"', async () => {
+	const db = { rows: [inc('a', 1)] };
+	const staticData = {};
+	const routes = { [`GET ${API}/incidents/y`]: incidentRoute(db) };
+	await poll(context({ staticData, params: { event: 'resolved' }, routes: { ...api(db), ...routes } }));
+	db.rows.push(inc('y', 5));
+
+	// Y is in the open list, then closes before "opened since" is read.
+	const raced = context({ staticData, params: { event: 'resolved' }, routes: { ...racing(db, () => Object.assign(db.rows.find((r) => r.id === 'y'), { status: 'closed', closed_at: t(7) })), ...routes } });
+	assert.deepEqual(ids(await poll(raced)), ['y'], 'returned now');
+	assert.equal(staticData.resolved.open.includes('y'), false, 'and not kept as waiting');
+	assert.equal(await poll(context({ staticData, params: { event: 'resolved' }, routes: { ...api(db), ...routes } })), null, 'not again');
+});
+
+test('Incident Resolved: the first poll takes the marker before the open list, so an incident opening in between is not lost', async () => {
+	const db = { rows: [inc('a', 1)] };
+	const staticData = {};
+	const routes = { [`GET ${API}/incidents/z`]: incidentRoute(db) };
+	// Z opens after the open list was read (so the saved list misses it) but after the marker too.
+	await poll(context({ staticData, params: { event: 'resolved' }, routes: { ...racing(db, () => db.rows.push(inc('z', 6))), ...routes } }));
+	Object.assign(db.rows.find((r) => r.id === 'z'), { status: 'closed', closed_at: t(8) });
+	assert.deepEqual(ids(await poll(context({ staticData, params: { event: 'resolved' }, routes: { ...api(db), ...routes } }))), ['z']);
+});
+
 test('a 429 returns nothing and loses nothing: the next poll gets what the failed one would have', async () => {
 	const db = { rows: [inc('a', 1)] };
 	const staticData = {};

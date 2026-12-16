@@ -173,9 +173,11 @@ async function baseline(this: IPollFunctions, org: string): Promise<OpenedState>
 }
 
 async function pollResolved(this: IPollFunctions, org: string, data: PollData, startFrom: string): Promise<IDataObject[]> {
-	const open = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { status: 'open' });
-
 	if (!data.resolved) {
+		// The marker first, then the open list: an incident that opens in between is in the list AND after the
+		// marker, so the next poll sees it either way (its id is in the saved list and in the "opened since").
+		const marker = await baseline.call(this, org);
+		const open = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { status: 'open' });
 		let first: IDataObject[] = [];
 		if (startFrom === '24h') {
 			const since = Date.now() - DAY_MS;
@@ -185,9 +187,11 @@ async function pollResolved(this: IPollFunctions, org: string, data: PollData, s
 			});
 			first = resolvedOnly(closed.filter((r) => Date.parse(String(r.closed_at ?? '')) >= since));
 		}
-		data.resolved = { open: ids(open), ...(await baseline.call(this, org)) };
+		data.resolved = { open: ids(open), ...marker };
 		return first;
 	}
+
+	const open = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { status: 'open' });
 
 	// An outage that opened AND closed since the last poll was never in the open list: read what opened since the
 	// last marker (the same marker as for opened) and take the closed, unsuppressed ones. What was open at the last
@@ -195,6 +199,8 @@ async function pollResolved(this: IPollFunctions, org: string, data: PollData, s
 	const since = await apiRequestAll.call(this, `${org}/incidents`, MAX_ROWS, { from: data.resolved.at });
 	const { fresh, next } = newlyOpened(since, data.resolved);
 	const shortOnes = fresh.filter((r) => r.status === 'closed');
+	// Opened after the open list was read and still open: its recovery has to be found later, so it joins the list.
+	const openedMeanwhile = fresh.filter((r) => r.status === 'open');
 
 	const gone = noLongerOpen(data.resolved.open, open);
 	const looked: IDataObject[] = [];
@@ -206,8 +212,18 @@ async function pollResolved(this: IPollFunctions, org: string, data: PollData, s
 			if ((error as NodeApiError).httpCode !== '404') throw new NodeApiError(this.getNode(), error as JsonObject);
 		}
 	}
-	// More resolved at once than looked up: the rest stay "open" in the state and are looked up next time.
-	data.resolved = { open: [...ids(open), ...gone.slice(MAX_LOOKUPS)], ...next };
 	// Each once, whichever way it was found.
-	return resolvedOnly([...new Map([...looked, ...shortOnes].map((r) => [String(r.id), r])).values()]);
+	const returned = resolvedOnly([...new Map([...looked, ...shortOnes].map((r) => [String(r.id), r])).values()]);
+	const sent = new Set(ids(returned));
+
+	// What is still being waited for: the open list, what opened since it was read, and the resolutions not yet
+	// looked up (more at once than MAX_LOOKUPS) — minus what was just returned, so it does not come again as "gone".
+	const waiting = new Set([
+		...ids(open),
+		...ids(openedMeanwhile),
+		...ids(looked.filter((r) => r.status === 'open')),
+		...gone.slice(MAX_LOOKUPS),
+	]);
+	data.resolved = { open: [...waiting].filter((id) => !sent.has(id)), ...next };
+	return returned;
 }
