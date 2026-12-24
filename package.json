@@ -1,6 +1,6 @@
 {
   "name": "@12happy/n8n-nodes-12happy",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "n8n uptime monitoring node for 12happy: run a workflow when a website goes down or recovers; create, pause and resume monitors (HTTP, keyword, ping, TCP, DNS, SSL); open maintenance windows. For self-hosted n8n.",
   "license": "MIT",
   "homepage": "https://www.12hpy.com/",
@@ -60,7 +60,8 @@
     ],
     "nodes": [
       "dist/nodes/TwelveHappy/TwelveHappy.node.js",
-      "dist/nodes/TwelveHappyTrigger/TwelveHappyTrigger.node.js"
+      "dist/nodes/TwelveHappyTrigger/TwelveHappyTrigger.node.js",
+      "dist/nodes/TwelveHappyIncidentTrigger/TwelveHappyIncidentTrigger.node.js"
     ]
   },
   "devDependencies": {

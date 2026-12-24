@@ -27,8 +27,8 @@ test('Get Many follows the cursor links, simplifies, and filters by status', asy
 test('Get Many stops at the limit, and a client organization is named in the path', async () => {
 	const ctx = context({
 		params: { resource: 'monitor', operation: 'getAll', returnAll: false, limit: 1, simplify: false },
-		credentials: { organization: 'org-123' },
-		routes: { [`GET ${API}/organizations/org-123/monitors`]: { data: [m('a'), m('b')], links: { next: `${API}/x` } } },
+		credentials: { organization: '0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff' },
+		routes: { [`GET ${API}/organizations/0194f2c0-aaaa-7bbb-8ccc-ddddeeeeffff/monitors`]: { data: [m('a'), m('b')], links: { next: `${API}/x` } } },
 	});
 	const [out] = await run(ctx);
 	assert.equal(out.length, 1);
