@@ -2,7 +2,7 @@
 
 <a href="https://www.producthunt.com/posts/12happy?utm_source=badge-featured&utm_medium=badge&ref=github-readme" target="_blank"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1359880&theme=light" alt="12happy - Featured on Product Hunt" width="250" height="54" /></a>
 
-n8n community nodes for [12happy](https://www.12hpy.com/), uptime monitoring for websites, APIs, servers and SSL certificates.
+n8n community nodes for [12happy](https://www.12hpy.com/), uptime monitoring for websites, APIs, servers and SSL certificates, and visual monitoring for web pages.
 
 - **12happy**: create, list, pause and resume monitors, and open maintenance windows around a deploy.
 - **12happy Trigger**: start a workflow the moment a monitor goes down, comes back up, or raises another alert (a webhook, on the Pro and Agency plans).
@@ -57,6 +57,7 @@ Your plan decides the check types and the shortest interval: Free checks every 5
 **12happy Trigger** starts the workflow when 12happy sends an alert.
 
 - **Events:** pick which alerts start the workflow. By default it listens for *Incident Opened (Down)* and *Incident Closed (Back Up)*; leave the list empty for every alert. The options also cover degraded, flapping, acknowledged, SSL certificate and domain expiry, DNS changes, visual changes and maintenance.
+- **Visual changes:** choose *Visual Changed*, *Visual Blank* or *Visual Restored* to start a workflow from a [visual monitor](https://www.12hpy.com/visual-monitoring) (Pro and Agency). It takes screenshots of a page on a schedule, compares them with a reference screenshot, and alerts you when the page is blank or changed more than the limit you set. Create it in the 12happy console: the **12happy** node can list, pause, resume and delete visual monitors, but not create them.
 - **Monitors** (under Additional Options): pick the monitors that alert the workflow. Leave it empty for every monitor in the account when the workflow is activated. A monitor added later is not included until the workflow is deactivated and activated again, or until you route it to the channel in 12happy.
 
 How it works:
