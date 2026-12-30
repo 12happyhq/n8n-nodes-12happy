@@ -18,7 +18,7 @@ On self-hosted n8n, if **Instance settings > Community nodes** shows no **Instal
 
 ## Credentials
 
-1. Sign in to the 12happy console at [app.12hpy.com](https://app.12hpy.com) (a free account works).
+1. Sign in to the 12happy console at [app.12hpy.com](https://app.12hpy.com) ([a free account](https://www.12hpy.com/free-uptime-monitoring) works).
 2. Open **API keys** and create a key.
    - To read monitors, the key needs `monitors:read`.
    - To create, pause and resume monitors and open maintenance windows, it needs `monitors:write`.
